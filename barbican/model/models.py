@@ -1755,6 +1755,7 @@ class ProjectTokenConfig(BASE, ModelBase):
     )
 
     _VENDOR_TYPES = frozenset({"utimaco", "thales"})
+    _CLUSTER_MODES = frozenset({"loadbalance", "failover"})
 
     # Link to project
     project_id = sa.Column(
@@ -1804,6 +1805,14 @@ class ProjectTokenConfig(BASE, ModelBase):
         nullable=True,
     )
 
+    # HSM cluster behavior across the endpoints list. "loadbalance" spreads
+    # requests across all endpoints; "failover" tries them in priority order.
+    cluster_mode = sa.Column(
+        sa.String(32),
+        nullable=False,
+        server_default="loadbalance",
+    )
+
     # Encrypted credentials stored as JSON
     credentials = sa.Column(
         JsonBlob(),
@@ -1827,6 +1836,18 @@ class ProjectTokenConfig(BASE, ModelBase):
                     "vendor_type must be one of {allowed}, got {value!r}"
                 ).format(
                     allowed=sorted(self._VENDOR_TYPES), value=value,
+                )
+            )
+        return value
+
+    @orm.validates("cluster_mode")
+    def _validate_cluster_mode(self, key, value):
+        if value not in self._CLUSTER_MODES:
+            raise exception.Invalid(
+                u._(
+                    "cluster_mode must be one of {allowed}, got {value!r}"
+                ).format(
+                    allowed=sorted(self._CLUSTER_MODES), value=value,
                 )
             )
         return value
