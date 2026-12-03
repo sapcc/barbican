@@ -298,6 +298,15 @@ def delete_all_project_resources(project_id):
     kek_repo = get_kek_datum_repository()
     kek_repo.delete_project_entities(
         project_id, suppress_exception=False, session=session)
+    token_config_repo = get_project_token_config_repository()
+    token_config_repo.delete_project_entities(
+        project_id, suppress_exception=False, session=session)
+    # TODO(rakib): remove after hsm_partition_configs cleanup migration.
+    session.execute(
+        sa.text("UPDATE hsm_partition_configs SET deleted=true, "
+                "deleted_at=:now WHERE project_id=:pid AND deleted=false"),
+        {"now": timeutils.utcnow(), "pid": project_id},
+    )
     project_repo = get_project_repository()
     project_repo.delete_project_entities(
         project_id, suppress_exception=False, session=session)
@@ -2632,7 +2641,7 @@ class ProjectTokenConfigRepo(BaseRepo):
         """
         return session.query(models.ProjectTokenConfig).filter_by(
             project_id=project_id
-        )
+        ).filter_by(deleted=False)
 
 
 class SecretConsumerRepo(BaseRepo):
