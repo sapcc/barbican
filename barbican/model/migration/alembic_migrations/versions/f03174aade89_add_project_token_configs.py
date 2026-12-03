@@ -47,6 +47,12 @@ def upgrade():
         sa.Column("slot_id", sa.String(length=255), nullable=True),
         sa.Column("token_label", sa.String(length=255), nullable=True),
         sa.Column(
+            "cluster_mode",
+            sa.String(length=32),
+            nullable=False,
+            server_default="loadbalance",
+        ),
+        sa.Column(
             "credentials", barbican.model.models.JsonBlob(), nullable=False
         ),
         sa.Column(
