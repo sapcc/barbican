@@ -481,9 +481,15 @@ class WhenTestingMultitenantP11CryptoPlugin(utils.BaseTestCase):
         results = [None] * 10
 
         # Setup 10 threads to call encrypt() at same time
+        threads = []
         for i in range(10):
             t = PluginOperationThread(i, results)
+            threads.append(t)
             t.start()
+
+        # Wait for every thread to finish before inspecting results.
+        for t in threads:
+            t.join(timeout=10)
 
         # Verify all threads return corresponding response
         for i in range(10):
