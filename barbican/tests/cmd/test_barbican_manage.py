@@ -174,7 +174,7 @@ class TestBarbicanManage(TestBarbicanManageBase):
         self._main_test_helper(
             ['barbican.cmd.barbican_manage', 'hsm', 'check_mkek',
              '--library-path', 'mocklib', '--passphrase', 'mockpassewd'],
-            mock_getkey, 'CKK_AES', None, 1)
+            mock_getkey, 'CKK_AES', 'mkek', 1)
 
     @mock.patch('barbican.plugin.crypto.pkcs11.PKCS11')
     def test_hsm_check_mkek_defaults(self, mock_pkcs11):
@@ -183,7 +183,7 @@ class TestBarbicanManage(TestBarbicanManageBase):
         mock_getkey = mock_pkcs11.return_value.get_key_handle
         self._main_test_helper(
             ['barbican.cmd.barbican_manage', 'hsm', 'check_mkek'],
-            mock_getkey, 'CKK_AES', None, 1)
+            mock_getkey, 'CKK_AES', 'mkek', 1)
 
     @mock.patch('barbican.plugin.crypto.pkcs11.PKCS11')
     @mock.patch('sys.exit')
@@ -220,7 +220,7 @@ class TestBarbicanManage(TestBarbicanManageBase):
             ['barbican.cmd.barbican_manage', 'hsm', 'gen_mkek',
              '--library-path', 'mocklib', '--passphrase', 'mockpassewd'],
             mock_genkey, 'CKK_AES',
-            32, 'CKM_AES_KEY_GEN', 1, 'primarymkek', encrypt=True, wrap=True,
+            32, 'CKM_AES_KEY_GEN', 1, 'mkek', encrypt=True, wrap=True,
             master_key=True)
 
     @mock.patch('barbican.plugin.crypto.pkcs11.PKCS11')
@@ -266,7 +266,7 @@ class TestBarbicanManage(TestBarbicanManageBase):
         self._main_test_helper(
             ['barbican.cmd.barbican_manage', 'hsm', 'check_hmac',
              '--library-path', 'mocklib', '--passphrase', 'mockpassewd'],
-            mock_getkey, 'CKK_AES', None, 1)
+            mock_getkey, 'CKK_AES', 'hmac', 1)
 
     @mock.patch('barbican.plugin.crypto.pkcs11.PKCS11')
     @mock.patch('sys.exit')
@@ -303,7 +303,7 @@ class TestBarbicanManage(TestBarbicanManageBase):
             ['barbican.cmd.barbican_manage', 'hsm', 'gen_hmac',
              '--library-path', 'mocklib', '--passphrase', 'mockpassewd'],
             mock_genkey, 'CKK_AES',
-            32, 'CKM_AES_KEY_GEN', 1, 'primaryhmac', sign=True,
+            32, 'CKM_AES_KEY_GEN', 1, 'hmac', sign=True,
             master_key=True)
 
     @mock.patch('barbican.cmd.barbican_manage.pkcs11_rewrap')
