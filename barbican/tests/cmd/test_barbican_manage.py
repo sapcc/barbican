@@ -17,6 +17,7 @@ from unittest import mock
 import fixtures
 
 from barbican.cmd import barbican_manage as manager
+from barbican.plugin.crypto import p11_crypto
 from barbican.tests import utils
 
 
@@ -31,6 +32,16 @@ class TestBarbicanManageBase(utils.BaseTestCase):
         self.addCleanup(clear_conf)
 
         manager.CONF.set_override('connection', 'mockdburl', 'database')
+        # Pin HSM key labels so check_*/gen_* default-label tests are
+        # independent of whatever etc/barbican/barbican.conf happens to
+        # carry in a given environment (CI vs. local).
+        p11_crypto.register_opts(manager.CONF)
+        manager.CONF.set_override(
+            'mkek_label', 'mkek', group='p11_crypto_plugin'
+        )
+        manager.CONF.set_override(
+            'hmac_label', 'hmac', group='p11_crypto_plugin'
+        )
 
     def _main_test_helper(self, argv, func_name=None, *exp_args, **exp_kwargs):
         self.useFixture(fixtures.MonkeyPatch('sys.argv', argv))
