@@ -17,6 +17,7 @@ from unittest import mock
 import fixtures
 
 from barbican.cmd import barbican_manage as manager
+from barbican.plugin.crypto import p11_crypto
 from barbican.tests import utils
 
 
@@ -31,6 +32,16 @@ class TestBarbicanManageBase(utils.BaseTestCase):
         self.addCleanup(clear_conf)
 
         manager.CONF.set_override('connection', 'mockdburl', 'database')
+        # Pin HSM key labels so check_*/gen_* default-label tests are
+        # independent of whatever etc/barbican/barbican.conf happens to
+        # carry in a given environment (CI vs. local).
+        p11_crypto.register_opts(manager.CONF)
+        manager.CONF.set_override(
+            'mkek_label', 'mkek', group='p11_crypto_plugin'
+        )
+        manager.CONF.set_override(
+            'hmac_label', 'hmac', group='p11_crypto_plugin'
+        )
 
     def _main_test_helper(self, argv, func_name=None, *exp_args, **exp_kwargs):
         self.useFixture(fixtures.MonkeyPatch('sys.argv', argv))
@@ -174,7 +185,7 @@ class TestBarbicanManage(TestBarbicanManageBase):
         self._main_test_helper(
             ['barbican.cmd.barbican_manage', 'hsm', 'check_mkek',
              '--library-path', 'mocklib', '--passphrase', 'mockpassewd'],
-            mock_getkey, 'CKK_AES', None, 1)
+            mock_getkey, 'CKK_AES', 'mkek', 1)
 
     @mock.patch('barbican.plugin.crypto.pkcs11.PKCS11')
     def test_hsm_check_mkek_defaults(self, mock_pkcs11):
@@ -183,7 +194,7 @@ class TestBarbicanManage(TestBarbicanManageBase):
         mock_getkey = mock_pkcs11.return_value.get_key_handle
         self._main_test_helper(
             ['barbican.cmd.barbican_manage', 'hsm', 'check_mkek'],
-            mock_getkey, 'CKK_AES', None, 1)
+            mock_getkey, 'CKK_AES', 'mkek', 1)
 
     @mock.patch('barbican.plugin.crypto.pkcs11.PKCS11')
     @mock.patch('sys.exit')
@@ -220,7 +231,7 @@ class TestBarbicanManage(TestBarbicanManageBase):
             ['barbican.cmd.barbican_manage', 'hsm', 'gen_mkek',
              '--library-path', 'mocklib', '--passphrase', 'mockpassewd'],
             mock_genkey, 'CKK_AES',
-            32, 'CKM_AES_KEY_GEN', 1, 'primarymkek', encrypt=True, wrap=True,
+            32, 'CKM_AES_KEY_GEN', 1, 'mkek', encrypt=True, wrap=True,
             master_key=True)
 
     @mock.patch('barbican.plugin.crypto.pkcs11.PKCS11')
@@ -266,7 +277,7 @@ class TestBarbicanManage(TestBarbicanManageBase):
         self._main_test_helper(
             ['barbican.cmd.barbican_manage', 'hsm', 'check_hmac',
              '--library-path', 'mocklib', '--passphrase', 'mockpassewd'],
-            mock_getkey, 'CKK_AES', None, 1)
+            mock_getkey, 'CKK_AES', 'hmac', 1)
 
     @mock.patch('barbican.plugin.crypto.pkcs11.PKCS11')
     @mock.patch('sys.exit')
@@ -303,7 +314,7 @@ class TestBarbicanManage(TestBarbicanManageBase):
             ['barbican.cmd.barbican_manage', 'hsm', 'gen_hmac',
              '--library-path', 'mocklib', '--passphrase', 'mockpassewd'],
             mock_genkey, 'CKK_AES',
-            32, 'CKM_AES_KEY_GEN', 1, 'primaryhmac', sign=True,
+            32, 'CKM_AES_KEY_GEN', 1, 'hmac', sign=True,
             master_key=True)
 
     @mock.patch('barbican.cmd.barbican_manage.pkcs11_rewrap')
