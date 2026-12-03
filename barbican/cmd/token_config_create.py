@@ -113,6 +113,10 @@ def _parse_endpoint(raw):
         raise ValueError(
             f"--endpoint {raw!r} port must be an integer"
         )
+    if not 1 <= port <= 65535:
+        raise ValueError(
+            f"--endpoint {raw!r} port must be between 1 and 65535"
+        )
     try:
         order = int(parsed["order"])
     except ValueError:
@@ -174,8 +178,13 @@ def _get_secret_store_by_id(store_id):
     try:
         return secret_stores_repo.get(store_id)
     except Exception:
-        stores = secret_stores_repo.get_all()
-        available = ", ".join(f"{s.name}={s.id}" for s in stores) or "(none)"
+        try:
+            stores = secret_stores_repo.get_all()
+            available = ", ".join(
+                f"{s.name}={s.id}" for s in stores
+            ) or "(none)"
+        except Exception as list_exc:
+            available = f"(unable to list: {list_exc})"
         raise RuntimeError(
             f"Secret store '{store_id}' not found. Available: {available}"
         )

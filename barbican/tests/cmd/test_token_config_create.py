@@ -59,6 +59,14 @@ class WhenParsingEndpoints(utils.BaseTestCase):
             "host=h,port=nope,order=0",
         )
 
+    def test_rejects_out_of_range_port(self):
+        for bad in ("0", "65536", "-1"):
+            self.assertRaises(
+                ValueError,
+                token_config_create._parse_endpoint,
+                f"host=h,port={bad},order=0",
+            )
+
     def test_rejects_negative_order(self):
         self.assertRaises(
             ValueError,

@@ -462,9 +462,11 @@ class WhenTestingMultitenantP11CryptoPlugin(utils.BaseTestCase):
                              results[i].cypher_text)
 
     def test_encrypt_holds_lock_across_configure_and_super_encrypt(self):
-        """Second thread cannot re-configure until first thread's encrypt
-        has returned — i.e. the lock spans configure + crypto op, not just
-        _configure_pkcs11.
+        """Lock spans configure + crypto op.
+
+        Second thread cannot re-configure until first thread's encrypt has
+        returned — i.e. the lock covers both _configure_pkcs11 and the
+        super().encrypt() that follows.
         """
         plugin = mt_p11.MultitenantP11CryptoPlugin()
 
