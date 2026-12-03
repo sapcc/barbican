@@ -98,9 +98,8 @@ class WhenValidatingUtimacoKeys(utils.BaseTestCase):
         """Utimaco path writes a cfg file and drives PKCS11 by slot 0.
 
         Expected: CS_PKCS11_R3_CFG points at a file whose contents match
-        render_utimaco_cfg(); PKCS11 is constructed with slot_id=0 and no
-        token_serial_number/token_labels; both key labels are looked up;
-        the temp cfg is removed after.
+        render_utimaco_cfg(); PKCS11 is constructed with slot_id=0; both
+        key labels are looked up; the temp cfg is removed after.
         """
         captured = {}
 

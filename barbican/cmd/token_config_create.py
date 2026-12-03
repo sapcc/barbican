@@ -298,12 +298,17 @@ def create_token_config(args):
         obj.mkek_label = args.mkek_label
         obj.hmac_label = args.hmac_label
         obj.endpoints = endpoints
+        obj.cluster_mode = getattr(args, "cluster_mode", "loadbalance")
 
         # Set token_serial_number first so the cross-field validator on
         # slot_id / token_label has at least one identifier to see.
         obj.token_serial_number = getattr(args, "token_serial_number", None)
         obj.token_label = getattr(args, "token_label", None)
         slot = getattr(args, "slot_id", None)
+        # Utimaco always resolves to slot 0 of the single [HSMCluster] block
+        # in the rendered cfg; auto-populate so rows are self-describing.
+        if args.vendor_type == "utimaco" and slot is None:
+            slot = 0
         obj.slot_id = str(slot) if slot is not None else None
 
         metadata = validator.build_metadata(args, endpoints)

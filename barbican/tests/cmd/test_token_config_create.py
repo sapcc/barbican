@@ -204,13 +204,14 @@ class BaseFlowTest(utils.BaseTestCase):
             slot_id=None,
             password=TEST_PIN,
             token_config_id=None,
-            token_serial_number="SER123",
+            token_serial_number=None,
             mkek_label="mkek",
             hmac_label="hmac",
             secret_store_id="store-1",
             library_path=None,
             config_key_path=self.key_path,
             skip_hsm_checks=False,
+            cluster_mode="loadbalance",
             debug=False,
         )
         base.update(overrides)
@@ -269,6 +270,25 @@ class WhenCreatingTokenConfig(BaseFlowTest):
             {"host": "10.0.0.2", "port": 4002, "order": 1},
         ])
         self.assertEqual(row.vendor_type, "utimaco")
+
+    def test_cluster_mode_written_to_row(self):
+        """--cluster-mode is persisted on the row (default loadbalance)."""
+        token_config_create.create_token_config(self._args())
+        row = self.repo.create_from.call_args[0][0]
+        self.assertEqual(row.cluster_mode, "loadbalance")
+
+        self.repo.reset_mock()
+        token_config_create.create_token_config(
+            self._args(cluster_mode="failover")
+        )
+        row = self.repo.create_from.call_args[0][0]
+        self.assertEqual(row.cluster_mode, "failover")
+
+    def test_utimaco_auto_populates_slot_zero(self):
+        """Utimaco rows auto-populate slot_id='0' when caller omits it."""
+        token_config_create.create_token_config(self._args())
+        row = self.repo.create_from.call_args[0][0]
+        self.assertEqual(row.slot_id, "0")
 
     def test_vendor_validator_dispatched(self):
         """Validators are called with parsed endpoints + args."""
