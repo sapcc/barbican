@@ -31,9 +31,15 @@ class BaseBehaviors(object):
             json_data = response.json()
         except ValueError as e:
             self.LOG.exception(e)
-            self.LOG.error("Error converting response to JSON: %s",
-                           str(e))
-            self.LOG.error("Response Content: %s", response.content)
+            # Never log response.content.
+            self.LOG.error(
+                "Error converting response to JSON: %s "
+                "(status=%s content-type=%s length=%s)",
+                str(e),
+                response.status_code,
+                response.headers.get("Content-Type"),
+                len(response.content or b""),
+            )
 
         return json_data
 
