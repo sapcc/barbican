@@ -484,8 +484,18 @@ class SAPCommands(object):
         dest="token_serial_number",
         metavar="<token-serial-number>",
         help=(
-            "Token serial number (required for Utimaco; one of "
-            "serial/slot/label required for Thales)"
+            "Token serial number"
+        ),
+    )
+    @args(
+        "--cluster-mode",
+        dest="cluster_mode",
+        metavar="<cluster-mode>",
+        choices=["loadbalance", "failover"],
+        default="loadbalance",
+        help=(
+            "HSM token cluster mode across endpoints. loadbalance (default) "
+            "spreads requests; failover tries endpoints in priority order."
         ),
     )
     @args(
@@ -559,6 +569,7 @@ class SAPCommands(object):
         library_path=None,
         config_key_path="/mnt/secrets/hsm-config-key",
         skip_hsm_checks=False,
+        cluster_mode="loadbalance",
         debug=False,
     ):
         parsed_args = argparse.Namespace(
@@ -576,6 +587,7 @@ class SAPCommands(object):
             library_path=library_path,
             config_key_path=config_key_path,
             skip_hsm_checks=skip_hsm_checks,
+            cluster_mode=cluster_mode,
             debug=debug,
         )
         token_config_create.create_token_config(parsed_args)
