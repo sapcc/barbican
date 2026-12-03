@@ -40,9 +40,10 @@ def _utimaco_token_config(**overrides):
         endpoints=[{"host": "10.0.0.1", "port": 4009, "order": 0}],
         mkek_label="mkek",
         hmac_label="hmac",
-        token_serial_number="016df7f4be_0001",
-        slot_id=None,
+        token_serial_number=None,
+        slot_id="0",
         token_label=None,
+        cluster_mode="loadbalance",
         credentials={"password": "test_password"},
         vendor_metadata=None,
     )
@@ -60,6 +61,7 @@ def _thales_token_config(**overrides):
         token_serial_number=None,
         slot_id="100",
         token_label="test_token_label",
+        cluster_mode="loadbalance",
         credentials={"password": "test_password"},
         vendor_metadata=None,
     )
@@ -295,12 +297,39 @@ class WhenTestingMultitenantP11CryptoPlugin(utils.BaseTestCase):
             os.environ.pop("CS_PKCS11_R3_CFG", None)
             plugin._configure_pkcs11(self.project_id)
 
-            self.assertEqual("016df7f4be_0001", plugin.token_serial_number)
-            self.assertIsNone(plugin.slot_id)
+            self.assertIsNone(plugin.token_serial_number)
+            self.assertEqual(0, plugin.slot_id)
             self.assertIsNone(plugin.token_labels)
             self.assertEqual("part-mkek", plugin.mkek_label)
             self.assertEqual("part-hmac", plugin.hmac_label)
             mock_gen.assert_called_once_with(token_config)
+
+    def test_utimaco_generate_cfg_passes_fallback_interval_for_failover(self):
+        """Backend propagates fallback interval based on cluster_mode.
+
+        cluster_mode=failover passes _FAILOVER_INTERVAL into
+        render_utimaco_cfg; loadbalance passes 0.
+        """
+        backend = mt_p11.VENDOR_BACKENDS["utimaco"]
+
+        for mode, expected_interval in [
+            ("loadbalance", 0),
+            ("failover", mt_p11.utimaco_vendor._FAILOVER_INTERVAL),
+        ]:
+            token_config = _utimaco_token_config(cluster_mode=mode)
+            with mock.patch.object(
+                mt_p11.utimaco_vendor, "render_utimaco_cfg",
+                return_value="rendered",
+            ) as mock_render, mock.patch(
+                "barbican.plugin.crypto.multitenant_p11_crypto.open",
+                mock.mock_open(), create=True,
+            ), mock.patch(
+                "barbican.plugin.crypto.multitenant_p11_crypto.os.makedirs"
+            ):
+                backend._generate_cfg(token_config)
+            mock_render.assert_called_once_with(
+                token_config.endpoints, fallback_interval=expected_interval
+            )
 
     def test_configure_pkcs11_unsupported_vendor_raises(self):
         """Defensive runtime guard against unknown vendor_type."""
@@ -662,6 +691,6 @@ class WhenTestingMultitenantP11CryptoPlugin(utils.BaseTestCase):
             with open(cfg_path) as f:
                 content = f.read()
             self.assertIn("[Global]", content)
-            self.assertIn("SlotCount = 10", content)
+            self.assertIn("SlotCount = 1", content)
             self.assertIn("[HSMCluster]", content)
             self.assertIn("Devices = 4000@10.246.244.60", content)

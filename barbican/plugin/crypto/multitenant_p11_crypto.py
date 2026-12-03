@@ -265,13 +265,14 @@ class UtimacoBackend(VendorBackend):
     )
 
     def apply(self, plugin, token_config):
-        plugin.token_serial_number = token_config.token_serial_number
-        plugin.slot_id = None
+        plugin.token_serial_number = None
+        plugin.slot_id = 0
         plugin.token_labels = None
         cfg_path = self._generate_cfg(token_config)
         LOG.info(
-            "_configure_pkcs11 wrote Utimaco cfg path=%s endpoints=%s",
-            cfg_path, token_config.endpoints,
+            "_configure_pkcs11 wrote Utimaco cfg path=%s endpoints=%s "
+            "cluster_mode=%s",
+            cfg_path, token_config.endpoints, token_config.cluster_mode,
         )
 
     def _generate_cfg(self, token_config):
@@ -280,9 +281,15 @@ class UtimacoBackend(VendorBackend):
         Emits a single comma-separated `Devices = port@host,...` line in
         a `[HSMCluster]` block so the Utimaco driver can fail over
         between peers. Entries are ordered by ascending `order`.
+        `FallbackInterval` is 0 for loadbalance mode, or the module-level
+        `utimaco_vendor._FAILOVER_INTERVAL` for failover mode.
         """
+        fallback_interval = (
+            utimaco_vendor._FAILOVER_INTERVAL
+            if token_config.cluster_mode == "failover" else 0
+        )
         cfg_content = utimaco_vendor.render_utimaco_cfg(
-            token_config.endpoints
+            token_config.endpoints, fallback_interval=fallback_interval
         )
         cfg_path = self._CFG_PATH
         os.makedirs(os.path.dirname(cfg_path), exist_ok=True)
