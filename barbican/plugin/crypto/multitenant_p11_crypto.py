@@ -15,6 +15,7 @@
 
 import os
 import tempfile
+import threading
 
 from oslo_config import cfg
 
@@ -355,6 +356,9 @@ class MultitenantP11CryptoPlugin(p11_crypto.P11CryptoPlugin):
         # Make sure PKCS11 object is available
         self.pkcs11 = None
 
+        # Serialize _configure_pkcs11.
+        self._configure_lock = threading.RLock()
+
         # Get config for this section
         try:
             self.conf = conf[self.section_name]
@@ -471,6 +475,10 @@ class MultitenantP11CryptoPlugin(p11_crypto.P11CryptoPlugin):
     def _configure_pkcs11(self, project_id):
         """Configure PKCS11 for the specified project if needed."""
 
+        with self._configure_lock:
+            self._configure_pkcs11_locked(project_id)
+
+    def _configure_pkcs11_locked(self, project_id):
         LOG.info(
             "_configure_pkcs11 START project=%s current=%s pkcs11_set=%s",
             project_id, self.current_project_id,
@@ -483,23 +491,14 @@ class MultitenantP11CryptoPlugin(p11_crypto.P11CryptoPlugin):
             return
 
         token_config = self._get_token_config_for_project(project_id)
-        metadata = token_config.vendor_metadata or {}
 
         self.current_project_id = project_id
         self.current_token_config = token_config
         self.login = self._decrypt_pin(token_config.credentials)
 
         # Per-row MKEK/HMAC label overrides.
-        self.mkek_label = (
-            token_config.mkek_label
-            or metadata.get("mkek_label")
-            or self.conf.mkek_label
-        )
-        self.hmac_label = (
-            token_config.hmac_label
-            or metadata.get("hmac_label")
-            or self.conf.hmac_label
-        )
+        self.mkek_label = token_config.mkek_label or self.conf.mkek_label
+        self.hmac_label = token_config.hmac_label or self.conf.hmac_label
 
         # Vendor dispatch via the backend registry.
         try:
@@ -546,18 +545,20 @@ class MultitenantP11CryptoPlugin(p11_crypto.P11CryptoPlugin):
         return self.conf.plugin_name
 
     def encrypt(self, encrypt_dto, kek_meta_dto, project_id):
-        self._configure_pkcs11(project_id)
-        return super(MultitenantP11CryptoPlugin, self).encrypt(
-            encrypt_dto, kek_meta_dto, project_id
-        )
+        with self._configure_lock:
+            self._configure_pkcs11(project_id)
+            return super(MultitenantP11CryptoPlugin, self).encrypt(
+                encrypt_dto, kek_meta_dto, project_id
+            )
 
     def decrypt(
         self, decrypt_dto, kek_meta_dto, kek_meta_extended, project_id
     ):
-        self._configure_pkcs11(project_id)
-        return super(MultitenantP11CryptoPlugin, self).decrypt(
-            decrypt_dto, kek_meta_dto, kek_meta_extended, project_id
-        )
+        with self._configure_lock:
+            self._configure_pkcs11(project_id)
+            return super(MultitenantP11CryptoPlugin, self).decrypt(
+                decrypt_dto, kek_meta_dto, kek_meta_extended, project_id
+            )
 
     def bind_kek_metadata(self, kek_meta_dto):
         LOG.debug(
@@ -584,13 +585,17 @@ class MultitenantP11CryptoPlugin(p11_crypto.P11CryptoPlugin):
             )
             project_id = "default"
 
-        self._configure_pkcs11(project_id)
-        return super(MultitenantP11CryptoPlugin, self).bind_kek_metadata(
-            kek_meta_dto
-        )
+        with self._configure_lock:
+            self._configure_pkcs11(project_id)
+            return super(MultitenantP11CryptoPlugin, self).bind_kek_metadata(
+                kek_meta_dto
+            )
 
     def generate_symmetric(self, generate_dto, kek_meta_dto, project_id):
-        self._configure_pkcs11(project_id)
-        return super(MultitenantP11CryptoPlugin, self).generate_symmetric(
-            generate_dto, kek_meta_dto, project_id
-        )
+        with self._configure_lock:
+            self._configure_pkcs11(project_id)
+            return super(
+                MultitenantP11CryptoPlugin, self
+            ).generate_symmetric(
+                generate_dto, kek_meta_dto, project_id
+            )

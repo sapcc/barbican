@@ -461,6 +461,62 @@ class WhenTestingMultitenantP11CryptoPlugin(utils.BaseTestCase):
             self.assertEqual(f"cypher_text_{i}".encode("utf-8"),
                              results[i].cypher_text)
 
+    def test_encrypt_holds_lock_across_configure_and_super_encrypt(self):
+        """Second thread cannot re-configure until first thread's encrypt
+        has returned — i.e. the lock spans configure + crypto op, not just
+        _configure_pkcs11.
+        """
+        plugin = mt_p11.MultitenantP11CryptoPlugin()
+
+        order = []
+        in_encrypt = threading.Event()
+        release_encrypt = threading.Event()
+
+        def fake_configure(pid):
+            order.append(f"configure:{pid}")
+
+        def fake_encrypt(*a, **kw):
+            order.append("encrypt:enter")
+            in_encrypt.set()
+            release_encrypt.wait(timeout=2)
+            order.append("encrypt:exit")
+            return ResponseDTO(
+                cypher_text=b"ct",
+                kek_meta_extended=self.kek_meta_extended,
+            )
+
+        plugin._configure_pkcs11 = mock.MagicMock(side_effect=fake_configure)
+
+        with mock.patch.object(p11_crypto.P11CryptoPlugin,
+                               "encrypt", side_effect=fake_encrypt):
+            t1 = threading.Thread(target=plugin.encrypt, args=(
+                mock.MagicMock(), mock.MagicMock(), "project-A"))
+            t1.start()
+            # Wait for t1 to be parked inside super().encrypt holding the lock
+            self.assertTrue(in_encrypt.wait(timeout=2))
+
+            t2 = threading.Thread(target=plugin.encrypt, args=(
+                mock.MagicMock(), mock.MagicMock(), "project-B"))
+            t2.start()
+            # Give t2 a chance to attempt acquisition; it must block.
+            t2.join(timeout=0.2)
+            self.assertTrue(t2.is_alive())
+            self.assertEqual(
+                ["configure:project-A", "encrypt:enter"], order
+            )
+
+            release_encrypt.set()
+            t1.join(timeout=2)
+            t2.join(timeout=2)
+
+        self.assertEqual(
+            [
+                "configure:project-A", "encrypt:enter", "encrypt:exit",
+                "configure:project-B", "encrypt:enter", "encrypt:exit",
+            ],
+            order,
+        )
+
     def test_encrypt_raises_error_for_misconfigured_token_config(self):
         plugin = mt_p11.MultitenantP11CryptoPlugin()
         plugin._configure_pkcs11 = mock.MagicMock()
