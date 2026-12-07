@@ -33,6 +33,21 @@ class WhenRenderingUtimacoCfg(utils.BaseTestCase):
         self.assertIn("[HSMCluster]", cfg)
         self.assertIn("[Global]", cfg)
         self.assertIn("FallbackInterval = 0\n", cfg)
+        self.assertIn("SlotCount = 1\n", cfg)
+
+    def test_slot_id_sets_slot_count(self):
+        """SlotCount = slot_id + 1 so HSM slot `slot_id` is exposed."""
+        cfg = utimaco.render_utimaco_cfg(
+            [{"host": "h", "port": 1, "order": 0}], slot_id=5
+        )
+        self.assertIn("SlotCount = 6\n", cfg)
+
+    def test_negative_slot_id_rejected(self):
+        self.assertRaises(
+            ValueError,
+            utimaco.render_utimaco_cfg,
+            [{"host": "h", "port": 1, "order": 0}], slot_id=-1,
+        )
 
     def test_single_endpoint(self):
         cfg = utimaco.render_utimaco_cfg(
@@ -66,14 +81,23 @@ class WhenValidatingUtimacoArgs(utils.BaseTestCase):
         )
         self.validator.validate_args(args)  # does not raise
 
-    def test_ignores_identifier_values(self):
-        """Utimaco resolves to slot 0; args are optional and ignored."""
+    def test_accepts_non_negative_slot_id(self):
         args = argparse.Namespace(
-            token_serial_number="SER123",
-            slot_id=5,
-            token_label="some_label",
+            token_serial_number=None, slot_id=5, token_label=None,
         )
         self.validator.validate_args(args)  # does not raise
+
+    def test_rejects_negative_slot_id(self):
+        args = argparse.Namespace(
+            token_serial_number=None, slot_id=-1, token_label=None,
+        )
+        self.assertRaises(ValueError, self.validator.validate_args, args)
+
+    def test_rejects_non_integer_slot_id(self):
+        args = argparse.Namespace(
+            token_serial_number=None, slot_id="abc", token_label=None,
+        )
+        self.assertRaises(ValueError, self.validator.validate_args, args)
 
     def test_build_metadata_is_none_by_default(self):
         args = argparse.Namespace(token_serial_number=None)
@@ -89,18 +113,14 @@ class WhenValidatingUtimacoKeys(utils.BaseTestCase):
         self.args = argparse.Namespace(
             password="pw",
             token_serial_number=None,
+            slot_id=None,
             mkek_label="mkek",
             hmac_label="hmac",
             cluster_mode="loadbalance",
         )
 
     def test_writes_cfg_and_opens_pkcs11_at_slot_zero(self):
-        """Utimaco path writes a cfg file and drives PKCS11 by slot 0.
-
-        Expected: CS_PKCS11_R3_CFG points at a file whose contents match
-        render_utimaco_cfg(); PKCS11 is constructed with slot_id=0; both
-        key labels are looked up; the temp cfg is removed after.
-        """
+        """Default slot_id=None → cfg SlotCount=1, PKCS11 slot_id=0."""
         captured = {}
 
         class FakeSession:
@@ -136,12 +156,42 @@ class WhenValidatingUtimacoKeys(utils.BaseTestCase):
             captured["cfg_contents"],
             utimaco.render_utimaco_cfg(self.endpoints),
         )
+        self.assertIn("SlotCount = 1\n", captured["cfg_contents"])
         # loadbalance: FallbackInterval = 0
         self.assertIn("FallbackInterval = 0\n", captured["cfg_contents"])
         # Temp cfg is deleted after validate_keys returns.
         self.assertFalse(os.path.exists(captured["cfg_path"]))
         self.assertEqual(captured["labels"], ["mkek", "hmac"])
         self.assertTrue(captured["returned"])
+
+    def test_non_zero_slot_id_flows_to_cfg_and_pkcs11(self):
+        """slot_id=5 → cfg SlotCount=6, PKCS11 slot_id=5."""
+        captured = {}
+
+        class FakePKCS11:
+            def __init__(fake_self, **kwargs):
+                captured["ctor"] = kwargs
+                with open(os.environ["CS_PKCS11_R3_CFG"]) as fh:
+                    captured["cfg"] = fh.read()
+
+            def get_session(fake_self):
+                return object()
+
+            def return_session(fake_self, _):
+                pass
+
+            def get_key_handle(fake_self, *a, **kw):
+                return 1
+
+        self.args.slot_id = 5
+
+        with mock.patch(
+            "barbican.plugin.crypto.pkcs11.PKCS11", FakePKCS11
+        ):
+            self.validator.validate_keys(self.endpoints, self.args)
+
+        self.assertEqual(captured["ctor"]["slot_id"], 5)
+        self.assertIn("SlotCount = 6\n", captured["cfg"])
 
     def test_failover_mode_sets_fallback_interval(self):
         """cluster_mode=failover writes module _FAILOVER_INTERVAL into cfg."""

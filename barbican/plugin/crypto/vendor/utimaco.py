@@ -25,7 +25,9 @@ _DEFAULT_PKCS11_LIBRARY_PATH = "/opt/hsm/lib/pkcs11.so"
 _FAILOVER_INTERVAL = 5
 
 
-def render_utimaco_cfg(endpoints, fallback_interval=0, logpath=None):
+def render_utimaco_cfg(
+    endpoints, fallback_interval=0, logpath=None, slot_id=0
+):
     """Render a Utimaco PKCS#11 cfg file for the given endpoints.
 
     Emits one `[HSMCluster]` block whose `Devices` line lists every
@@ -45,12 +47,15 @@ def render_utimaco_cfg(endpoints, fallback_interval=0, logpath=None):
         devices_value = pairs[0]
     else:
         devices_value = "{ " + " ".join(pairs) + " }"
+    slot_id = int(slot_id or 0)
+    if slot_id < 0:
+        raise ValueError(f"slot_id must be non-negative, got {slot_id}")
     return (
         "[Global]\n"
         f"Logpath = {logpath or tempfile.gettempdir()}\n"
         "Logging = 4\n"
         "SlotMultiSession = true\n"
-        "SlotCount = 1\n"
+        f"SlotCount = {slot_id + 1}\n"
         f"FallbackInterval = {int(fallback_interval)}\n"
         "\n"
         "[HSMCluster]\n"
@@ -62,10 +67,19 @@ class UtimacoValidator(base.VendorValidator):
     """Utimaco: serial-only slot resolution + cfg rewrite before PKCS#11."""
 
     def validate_args(self, args):
-        # Utimaco cluster always resolves to slot 0 of the configured
-        # [HSMCluster]; token_serial_number/slot_id/token_label on args
-        # are optional and ignored at runtime.
-        pass
+        # token_serial_number / token_label are not used for Utimaco slot
+        # resolution. slot_id selects the HSM slot via SlotCount in the
+        # rendered cfg (slots 0..slot_id are exposed, 1:1 with HSM slots);
+        # None is treated as 0.
+        slot = getattr(args, "slot_id", None)
+        if slot is None:
+            return
+        try:
+            slot = int(slot)
+        except (TypeError, ValueError):
+            raise ValueError(f"--slot-id must be an integer, got {slot!r}")
+        if slot < 0:
+            raise ValueError(f"--slot-id must be non-negative, got {slot}")
 
     def validate_keys(self, endpoints, args, library_path=None):
         # Lazy import: pkcs11 pulls in the vendor library at import time
@@ -78,8 +92,11 @@ class UtimacoValidator(base.VendorValidator):
             if getattr(args, "cluster_mode", "loadbalance") == "failover"
             else 0
         )
+        slot_id = int(getattr(args, "slot_id", None) or 0)
         cfg_content = render_utimaco_cfg(
-            endpoints, fallback_interval=fallback_interval
+            endpoints,
+            fallback_interval=fallback_interval,
+            slot_id=slot_id,
         )
         tmp = tempfile.NamedTemporaryFile(
             mode="w", suffix=".cfg", delete=False, prefix="hsm_"
@@ -91,7 +108,7 @@ class UtimacoValidator(base.VendorValidator):
             p11 = pkcs11.PKCS11(
                 library_path=lib,
                 login_passphrase=args.password,
-                slot_id=0,
+                slot_id=slot_id,
                 token_serial_number=None,
                 token_labels=None,
                 encryption_mechanism="CKM_AES_CBC",

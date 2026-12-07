@@ -266,13 +266,14 @@ class UtimacoBackend(VendorBackend):
 
     def apply(self, plugin, token_config):
         plugin.token_serial_number = None
-        plugin.slot_id = 0
+        plugin.slot_id = int(token_config.slot_id or 0)
         plugin.token_labels = None
         cfg_path = self._generate_cfg(token_config)
         LOG.info(
             "_configure_pkcs11 wrote Utimaco cfg path=%s endpoints=%s "
-            "cluster_mode=%s",
+            "cluster_mode=%s slot_id=%s",
             cfg_path, token_config.endpoints, token_config.cluster_mode,
+            plugin.slot_id,
         )
 
     def _generate_cfg(self, token_config):
@@ -289,7 +290,9 @@ class UtimacoBackend(VendorBackend):
             if token_config.cluster_mode == "failover" else 0
         )
         cfg_content = utimaco_vendor.render_utimaco_cfg(
-            token_config.endpoints, fallback_interval=fallback_interval
+            token_config.endpoints,
+            fallback_interval=fallback_interval,
+            slot_id=int(token_config.slot_id or 0),
         )
         cfg_path = self._CFG_PATH
         os.makedirs(os.path.dirname(cfg_path), exist_ok=True)

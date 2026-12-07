@@ -328,7 +328,9 @@ class WhenTestingMultitenantP11CryptoPlugin(utils.BaseTestCase):
             ):
                 backend._generate_cfg(token_config)
             mock_render.assert_called_once_with(
-                token_config.endpoints, fallback_interval=expected_interval
+                token_config.endpoints,
+                fallback_interval=expected_interval,
+                slot_id=0,
             )
 
     def test_configure_pkcs11_unsupported_vendor_raises(self):
@@ -700,3 +702,30 @@ class WhenTestingMultitenantP11CryptoPlugin(utils.BaseTestCase):
             self.assertIn("SlotCount = 1", content)
             self.assertIn("[HSMCluster]", content)
             self.assertIn("Devices = 4000@10.246.244.60", content)
+
+    def test_generate_utimaco_cfg_honors_non_zero_slot_id(self):
+        """token_config.slot_id=5 → SlotCount=6 in rendered cfg."""
+        backend = mt_p11.UtimacoBackend()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fixed_cfg = os.path.join(tmp, "cs_pkcs11_R3.cfg")
+            with mock.patch.object(
+                mt_p11.UtimacoBackend, "_CFG_PATH", fixed_cfg,
+            ):
+                token_config = _utimaco_token_config(slot_id="5")
+                backend._generate_cfg(token_config)
+
+            with open(fixed_cfg) as f:
+                content = f.read()
+            self.assertIn("SlotCount = 6\n", content)
+
+    def test_utimaco_apply_sets_plugin_slot_id_from_token_config(self):
+        """UtimacoBackend.apply reads slot_id from token_config."""
+        backend = mt_p11.UtimacoBackend()
+        plugin = mock.MagicMock()
+        token_config = _utimaco_token_config(slot_id="5")
+        with mock.patch.object(backend, "_generate_cfg", return_value="/x"):
+            backend.apply(plugin, token_config)
+        self.assertEqual(5, plugin.slot_id)
+        self.assertIsNone(plugin.token_serial_number)
+        self.assertIsNone(plugin.token_labels)

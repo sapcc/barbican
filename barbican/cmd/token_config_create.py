@@ -48,7 +48,7 @@ from barbican.plugin.crypto import vendor as vendor_pkg
 CONF = repositories.CONF
 LOG = utils.getLogger(__name__)
 
-_DEFAULT_CONFIG_KEY_PATH = "/mnt/secrets/hsm-config-key"
+_DEFAULT_CONFIG_KEY_PATH = "/mnt/hsm-config-key"
 _COMMON_REQUIRED_ARGS = (
     "vendor_type",
     "external_project_id",
