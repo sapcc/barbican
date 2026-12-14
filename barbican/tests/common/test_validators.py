@@ -1814,3 +1814,118 @@ class WhenTestingSecretValidatorCustomUUID(utils.BaseTestCase):
             self.validator.validate,
             self.secret_req,
         )
+
+
+class WhenTestingTokenConfigPostValidator(utils.BaseTestCase):
+
+    def setUp(self):
+        super().setUp()
+        self.validator = validators.TokenConfigPostValidator()
+        self.body = {
+            "vendor_type": "utimaco",
+            "endpoints": [
+                {"availability_zone": "eu-de-1a",
+                 "container_id": "c-1"},
+                {"availability_zone": "eu-de-1b",
+                 "container_id": "c-1"},
+            ],
+            "pin_secret_ref":
+                "http://localhost:9311/v1/secrets/" + "a" * 32,
+            "mkek_label": "mkek",
+            "hmac_label": "hmac",
+            "slot_id": 0,
+        }
+
+    def test_accepts_minimal_body(self):
+        result = self.validator.validate(self.body)
+        self.assertEqual("loadbalance", result["cluster_mode"])
+
+    def test_preserves_explicit_cluster_mode(self):
+        self.body["cluster_mode"] = "failover"
+        result = self.validator.validate(self.body)
+        self.assertEqual("failover", result["cluster_mode"])
+
+    def test_accepts_optional_token_fields(self):
+        self.body["token_label"] = "tl"
+        self.body["token_serial_number"] = "sn"
+        self.validator.validate(self.body)
+
+    def test_rejects_unknown_vendor(self):
+        self.body["vendor_type"] = "unknown"
+        self.assertRaises(excep.InvalidObject,
+                          self.validator.validate, self.body)
+
+    def test_rejects_missing_slot_id(self):
+        del self.body["slot_id"]
+        self.assertRaises(excep.InvalidObject,
+                          self.validator.validate, self.body)
+
+    def test_rejects_non_integer_slot_id(self):
+        self.body["slot_id"] = "0"
+        self.assertRaises(excep.InvalidObject,
+                          self.validator.validate, self.body)
+
+    def test_rejects_negative_slot_id(self):
+        self.body["slot_id"] = -1
+        self.assertRaises(excep.InvalidObject,
+                          self.validator.validate, self.body)
+
+    def test_rejects_empty_endpoints(self):
+        self.body["endpoints"] = []
+        self.assertRaises(excep.InvalidObject,
+                          self.validator.validate, self.body)
+
+    def test_rejects_endpoint_missing_fields(self):
+        self.body["endpoints"] = [{"availability_zone": "eu-de-1a"}]
+        self.assertRaises(excep.InvalidObject,
+                          self.validator.validate, self.body)
+
+    def test_rejects_duplicate_az_container_pair(self):
+        self.body["endpoints"] = [
+            {"availability_zone": "eu-de-1a", "container_id": "c-1"},
+            {"availability_zone": "eu-de-1a", "container_id": "c-1"},
+        ]
+        self.assertRaises(excep.InvalidObject,
+                          self.validator.validate, self.body)
+
+    def test_allows_same_az_different_container(self):
+        self.body["endpoints"] = [
+            {"availability_zone": "eu-de-1a", "container_id": "c-1"},
+            {"availability_zone": "eu-de-1a", "container_id": "c-2"},
+        ]
+        self.validator.validate(self.body)
+
+    def test_rejects_unknown_cluster_mode(self):
+        self.body["cluster_mode"] = "bogus"
+        self.assertRaises(excep.InvalidObject,
+                          self.validator.validate, self.body)
+
+    def test_rejects_unknown_top_level_field(self):
+        self.body["extra"] = "nope"
+        self.assertRaises(excep.InvalidObject,
+                          self.validator.validate, self.body)
+
+
+class WhenTestingTokenConfigPatchValidator(utils.BaseTestCase):
+
+    def setUp(self):
+        super().setUp()
+        self.validator = validators.TokenConfigPatchValidator()
+
+    def test_accepts_pin_secret_ref(self):
+        self.validator.validate({"pin_secret_ref": "http://x/v1/secrets/y"})
+
+    def test_rejects_missing_pin_secret_ref(self):
+        self.assertRaises(excep.InvalidObject,
+                          self.validator.validate, {})
+
+    def test_rejects_empty_pin_secret_ref(self):
+        self.assertRaises(excep.InvalidObject,
+                          self.validator.validate,
+                          {"pin_secret_ref": ""})
+
+    def test_rejects_unknown_field(self):
+        self.assertRaises(
+            excep.InvalidObject, self.validator.validate,
+            {"pin_secret_ref": "x", "extra": "nope"},
+        )
