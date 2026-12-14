@@ -189,6 +189,24 @@ quota_opts = [
                help=u._('Number of CAs allowed per project'))
 ]
 
+hsm_endpoint_map_group = cfg.OptGroup(name='hsm_endpoint_map',
+                                      title='HSM Endpoint Map Options')
+
+hsm_endpoint_map_opts = [
+    cfg.MultiStrOpt(
+        'entry',
+        default=[],
+        help=u._(
+            'Repeatable entry mapping a (vendor, availability_zone, '
+            'container_id) triple to an HSM endpoint. Each value must be '
+            'a JSON object with keys "vendor", "availability_zone", '
+            '"host", and "port". Example:\n'
+            '  entry = {"vendor": "utimaco", "availability_zone": '
+            '"eu-de-1a", "host": "10.0.0.1", "port": 4000}'
+        ),
+    ),
+]
+
 
 def list_opts():
     yield None, context_opts
@@ -199,6 +217,7 @@ def list_opts():
     yield queue_opt_group, queue_opts
     yield ks_queue_opt_group, ks_queue_opts
     yield quota_opt_group, quota_opts
+    yield hsm_endpoint_map_group, hsm_endpoint_map_opts
 
 
 # Flag to indicate barbican configuration is already parsed once or not
@@ -245,6 +264,9 @@ def new_config():
 
     conf.register_group(quota_opt_group)
     conf.register_opts(quota_opts, group=quota_opt_group)
+
+    conf.register_group(hsm_endpoint_map_group)
+    conf.register_opts(hsm_endpoint_map_opts, group=hsm_endpoint_map_group)
 
     # Update default values from libraries that carry their own oslo.config
     # initialization and configuration.
