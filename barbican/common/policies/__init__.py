@@ -21,6 +21,7 @@ from barbican.common.policies import quotas
 from barbican.common.policies import secretmeta
 from barbican.common.policies import secrets
 from barbican.common.policies import secretstores
+from barbican.common.policies import tokenconfig
 from barbican.common.policies import transportkeys
 
 
@@ -35,5 +36,6 @@ def list_rules():
         secretmeta.list_rules(),
         secrets.list_rules(),
         secretstores.list_rules(),
+        tokenconfig.list_rules(),
         transportkeys.list_rules(),
     )
