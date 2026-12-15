@@ -176,7 +176,7 @@ multitenant_p11_crypto_plugin_opts = [
     ),
     cfg.StrOpt(
         "config_key_path",
-        default="/mnt/secrets/hsm-config-key",
+        default="/mnt/hsm-config-key",
         help=u._(
             "Path to the base64 file holding the 32-byte AES-256 HSM config "
             "key used to decrypt the stored CU-PIN at rest. Barbican never "
