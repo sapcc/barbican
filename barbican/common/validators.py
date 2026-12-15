@@ -892,7 +892,7 @@ class TokenConfigPostValidator(ValidatorBase):
             "properties": {
                 "vendor_type": {
                     "type": "string",
-                    "enum": ["utimaco", "thales"],
+                    "enum": ["utimaco"],
                 },
                 "endpoints": {
                     "type": "array",
@@ -904,12 +904,12 @@ class TokenConfigPostValidator(ValidatorBase):
                                 "type": "string", "minLength": 1,
                                 "maxLength": 64,
                             },
-                            "container_id": {
-                                "type": "string", "minLength": 1,
-                                "maxLength": 64,
+                            "port": {
+                                "type": "integer",
+                                "minimum": 1, "maximum": 65535,
                             },
                         },
-                        "required": ["availability_zone", "container_id"],
+                        "required": ["availability_zone", "port"],
                         "additionalProperties": False,
                     },
                 },
@@ -944,20 +944,6 @@ class TokenConfigPostValidator(ValidatorBase):
     def validate(self, json_data, parent_schema=None):
         schema_name = self._full_name(parent_schema)
         self._assert_schema_is_valid(json_data, schema_name)
-
-        seen = set()
-        for ep in json_data["endpoints"]:
-            key = (ep["availability_zone"], ep["container_id"])
-            self._assert_validity(
-                key not in seen, schema_name,
-                u._(
-                    "duplicate endpoint (availability_zone={az!r}, "
-                    "container_id={cid!r})"
-                ).format(az=key[0], cid=key[1]),
-                "endpoints",
-            )
-            seen.add(key)
-
         json_data.setdefault("cluster_mode", "loadbalance")
         return json_data
 

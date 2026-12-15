@@ -1824,10 +1824,8 @@ class WhenTestingTokenConfigPostValidator(utils.BaseTestCase):
         self.body = {
             "vendor_type": "utimaco",
             "endpoints": [
-                {"availability_zone": "eu-de-1a",
-                 "container_id": "c-1"},
-                {"availability_zone": "eu-de-1b",
-                 "container_id": "c-1"},
+                {"availability_zone": "eu-de-1a", "port": 4009},
+                {"availability_zone": "eu-de-1b", "port": 4009},
             ],
             "pin_secret_ref":
                 "http://localhost:9311/v1/secrets/" + "a" * 32,
@@ -1852,6 +1850,11 @@ class WhenTestingTokenConfigPostValidator(utils.BaseTestCase):
 
     def test_rejects_unknown_vendor(self):
         self.body["vendor_type"] = "unknown"
+        self.assertRaises(excep.InvalidObject,
+                          self.validator.validate, self.body)
+
+    def test_rejects_unsupported_thales(self):
+        self.body["vendor_type"] = "thales"
         self.assertRaises(excep.InvalidObject,
                           self.validator.validate, self.body)
 
@@ -1880,20 +1883,28 @@ class WhenTestingTokenConfigPostValidator(utils.BaseTestCase):
         self.assertRaises(excep.InvalidObject,
                           self.validator.validate, self.body)
 
-    def test_rejects_duplicate_az_container_pair(self):
+    def test_allows_same_az_different_port(self):
+        # Schema permits this shape; duplicate detection is the
+        # resolver's job and is covered in test_hsm_endpoint_map.
         self.body["endpoints"] = [
-            {"availability_zone": "eu-de-1a", "container_id": "c-1"},
-            {"availability_zone": "eu-de-1a", "container_id": "c-1"},
+            {"availability_zone": "eu-de-1a", "port": 4009},
+            {"availability_zone": "eu-de-1a", "port": 4010},
+        ]
+        self.validator.validate(self.body)
+
+    def test_rejects_non_integer_port(self):
+        self.body["endpoints"] = [
+            {"availability_zone": "eu-de-1a", "port": "4009"},
         ]
         self.assertRaises(excep.InvalidObject,
                           self.validator.validate, self.body)
 
-    def test_allows_same_az_different_container(self):
+    def test_rejects_out_of_range_port(self):
         self.body["endpoints"] = [
-            {"availability_zone": "eu-de-1a", "container_id": "c-1"},
-            {"availability_zone": "eu-de-1a", "container_id": "c-2"},
+            {"availability_zone": "eu-de-1a", "port": 0},
         ]
-        self.validator.validate(self.body)
+        self.assertRaises(excep.InvalidObject,
+                          self.validator.validate, self.body)
 
     def test_rejects_unknown_cluster_mode(self):
         self.body["cluster_mode"] = "bogus"
