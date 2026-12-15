@@ -197,12 +197,11 @@ hsm_endpoint_map_opts = [
         'entry',
         default=[],
         help=u._(
-            'Repeatable entry mapping a (vendor, availability_zone, '
-            'container_id) triple to an HSM endpoint. Each value must be '
-            'a JSON object with keys "vendor", "availability_zone", '
-            '"host", and "port". Example:\n'
-            '  entry = {"vendor": "utimaco", "availability_zone": '
-            '"eu-de-1a", "host": "10.0.0.1", "port": 4000}'
+            'Repeatable entry mapping a (vendor, availability_zone) to an HSM'
+            ' endpoint. Each value must be a JSON object with keys "vendor", '
+            '"availability_zone", and "host". Example:\n'
+            '  entry = {"vendor": "utimaco", "availability_zone": "eu-de-1a", '
+            '"host": "10.0.0.1"}'
         ),
     ),
 ]

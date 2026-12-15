@@ -13,16 +13,6 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
-"""
-Resolves `(vendor, availability_zone)` pairs into concrete HSM endpoints
-`{host, port}` suitable for `ProjectTokenConfig.endpoints`.
-
-The map lives in `barbican.conf` under `[hsm_endpoint_map]` as repeated
-`entry = <json>` lines. Each JSON object must have keys: `vendor`,
-`availability_zone`, `host`, `port`. The map is parsed and validated
-once on first use, then cached in-process.
-"""
-
 import json
 import threading
 
@@ -34,7 +24,7 @@ CONF = cfg.CONF
 LOG = utils.getLogger(__name__)
 
 _REQUIRED_ENTRY_KEYS = frozenset({
-    "vendor", "availability_zone", "host", "port",
+    "vendor", "availability_zone", "host",
 })
 
 _map = None
@@ -74,20 +64,8 @@ def _parse_entry(raw, index):
         raise HSMEndpointMapError(
             f"[hsm_endpoint_map] entry #{index} has invalid host"
         )
-    port = data["port"]
-    if not isinstance(port, int) or isinstance(port, bool) \
-            or not 1 <= port <= 65535:
-        raise HSMEndpointMapError(
-            f"[hsm_endpoint_map] entry #{index} port must be an integer "
-            "between 1 and 65535"
-        )
 
-    return {
-        "vendor": data["vendor"],
-        "availability_zone": data["availability_zone"],
-        "host": host,
-        "port": port,
-    }
+    return data
 
 
 def _load_map():
@@ -101,7 +79,7 @@ def _load_map():
                 f"[hsm_endpoint_map] duplicate entry for vendor="
                 f"{key[0]!r}, availability_zone={key[1]!r}"
             )
-        result[key] = {"host": parsed["host"], "port": parsed["port"]}
+        result[key] = parsed["host"]
     LOG.info("Loaded %d HSM endpoint map entries", len(result))
     return result
 
@@ -122,42 +100,47 @@ def reset_cache():
         _map = None
 
 
-def resolve(vendor, availability_zones):
-    """Resolve an ordered list of availability-zone strings into
-    `[{host, port}]`. The returned list preserves input order; callers
-    assign `order` to endpoint records.
-
-    Raises HSMEndpointMapError on empty input, duplicate AZs, or any
-    (vendor, availability_zone) that is not present in the configured map.
+def resolve(vendor, endpoints):
+    """Turn `[{availability_zone, port}, ...]` into the
+    `[{host, port, order}, ...]` shape stored on
+    `ProjectTokenConfig.endpoints`.
     """
-    if not availability_zones:
-        raise HSMEndpointMapError(
-            "At least one availability_zone is required"
-        )
+    if not endpoints:
+        raise HSMEndpointMapError("At least one endpoint is required")
 
     mapping = _get_map()
     seen = set()
-    endpoints = []
-    for i, az in enumerate(availability_zones):
+    out = []
+    for i, ep in enumerate(endpoints):
+        az = ep.get("availability_zone") if isinstance(ep, dict) else None
+        port = ep.get("port") if isinstance(ep, dict) else None
         if not az or not isinstance(az, str):
             raise HSMEndpointMapError(
                 f"endpoint #{i} has invalid availability_zone"
             )
-        if az in seen:
+        if not isinstance(port, int) or isinstance(port, bool) \
+                or not 1 <= port <= 65535:
             raise HSMEndpointMapError(
-                f"duplicate availability_zone {az!r}"
+                f"endpoint #{i} has invalid port"
             )
-        seen.add(az)
 
-        lookup_key = (vendor, az)
-        hostport = mapping.get(lookup_key)
-        if hostport is None:
+        pair = (az, port)
+        if pair in seen:
+            raise HSMEndpointMapError(
+                f"duplicate endpoint (availability_zone={az!r}, port={port})"
+            )
+        seen.add(pair)
+
+        host = mapping.get((vendor, az))
+        if host is None:
             raise HSMEndpointMapError(
                 f"no endpoint configured for vendor={vendor!r}, "
                 f"availability_zone={az!r}"
             )
-        endpoints.append({
-            "host": hostport["host"],
-            "port": hostport["port"],
+        out.append({
+            "host": host,
+            "port": port,
+            "availability_zone": az,
+            "order": i,
         })
-    return endpoints
+    return out

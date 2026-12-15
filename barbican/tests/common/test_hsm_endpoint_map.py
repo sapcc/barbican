@@ -28,7 +28,6 @@ def _entry(**overrides):
         "vendor": "utimaco",
         "availability_zone": "eu-de-1a",
         "host": "10.0.0.1",
-        "port": 4001,
     }
     base.update(overrides)
     return json.dumps(base)
@@ -46,26 +45,40 @@ class WhenTestingHSMEndpointMap(test_utils.BaseTestCase):
         self.addCleanup(CONF.clear_override, "entry",
                         group="hsm_endpoint_map")
 
-    def test_resolve_single_az(self):
+    def test_resolve_single_endpoint(self):
         self._set_entries([_entry()])
-        result = hsm_endpoint_map.resolve("utimaco", ["eu-de-1a"])
+        result = hsm_endpoint_map.resolve(
+            "utimaco",
+            [{"availability_zone": "eu-de-1a", "port": 4009}],
+        )
         self.assertEqual(
-            [{"host": "10.0.0.1", "port": 4001}],
+            [{
+                "host": "10.0.0.1",
+                "port": 4009,
+                "availability_zone": "eu-de-1a",
+                "order": 0,
+            }],
             result,
         )
 
-    def test_resolve_multi_az_preserves_order(self):
+    def test_resolve_multi_endpoint_preserves_order(self):
         self._set_entries([
             _entry(availability_zone="eu-de-1a", host="10.0.0.1"),
             _entry(availability_zone="eu-de-1b", host="10.0.0.2"),
         ])
         result = hsm_endpoint_map.resolve(
-            "utimaco", ["eu-de-1b", "eu-de-1a"],
+            "utimaco",
+            [
+                {"availability_zone": "eu-de-1b", "port": 4010},
+                {"availability_zone": "eu-de-1a", "port": 4009},
+            ],
         )
         self.assertEqual(
             [
-                {"host": "10.0.0.2", "port": 4001},
-                {"host": "10.0.0.1", "port": 4001},
+                {"host": "10.0.0.2", "port": 4010,
+                 "availability_zone": "eu-de-1b", "order": 0},
+                {"host": "10.0.0.1", "port": 4009,
+                 "availability_zone": "eu-de-1a", "order": 1},
             ],
             result,
         )
@@ -77,44 +90,80 @@ class WhenTestingHSMEndpointMap(test_utils.BaseTestCase):
             hsm_endpoint_map.resolve, "utimaco", [],
         )
 
-    def test_resolve_rejects_duplicate_az(self):
+    def test_resolve_allows_repeated_az_with_different_ports(self):
+        self._set_entries([_entry()])
+        result = hsm_endpoint_map.resolve(
+            "utimaco",
+            [
+                {"availability_zone": "eu-de-1a", "port": 4009},
+                {"availability_zone": "eu-de-1a", "port": 4010},
+            ],
+        )
+        self.assertEqual(
+            [
+                {"host": "10.0.0.1", "port": 4009,
+                 "availability_zone": "eu-de-1a", "order": 0},
+                {"host": "10.0.0.1", "port": 4010,
+                 "availability_zone": "eu-de-1a", "order": 1},
+            ],
+            result,
+        )
+
+    def test_resolve_rejects_duplicate_az_port_pair(self):
         self._set_entries([_entry()])
         self.assertRaises(
             hsm_endpoint_map.HSMEndpointMapError,
-            hsm_endpoint_map.resolve,
-            "utimaco", ["eu-de-1a", "eu-de-1a"],
+            hsm_endpoint_map.resolve, "utimaco",
+            [
+                {"availability_zone": "eu-de-1a", "port": 4009},
+                {"availability_zone": "eu-de-1a", "port": 4009},
+            ],
         )
 
     def test_resolve_rejects_unknown_vendor_az(self):
         self._set_entries([_entry()])
         self.assertRaises(
             hsm_endpoint_map.HSMEndpointMapError,
-            hsm_endpoint_map.resolve, "utimaco", ["eu-de-9x"],
+            hsm_endpoint_map.resolve, "utimaco",
+            [{"availability_zone": "eu-de-9x", "port": 4009}],
         )
 
     def test_resolve_rejects_invalid_az(self):
         self._set_entries([_entry()])
         self.assertRaises(
             hsm_endpoint_map.HSMEndpointMapError,
-            hsm_endpoint_map.resolve, "utimaco", [""],
+            hsm_endpoint_map.resolve, "utimaco",
+            [{"availability_zone": "", "port": 4009}],
         )
         self.assertRaises(
             hsm_endpoint_map.HSMEndpointMapError,
-            hsm_endpoint_map.resolve, "utimaco", [None],
+            hsm_endpoint_map.resolve, "utimaco",
+            [{"availability_zone": None, "port": 4009}],
         )
+
+    def test_resolve_rejects_invalid_port(self):
+        self._set_entries([_entry()])
+        for bad in (0, 65536, "4009", None):
+            self.assertRaises(
+                hsm_endpoint_map.HSMEndpointMapError,
+                hsm_endpoint_map.resolve, "utimaco",
+                [{"availability_zone": "eu-de-1a", "port": bad}],
+            )
 
     def test_load_rejects_malformed_json(self):
         self._set_entries(["not-json"])
         self.assertRaises(
             hsm_endpoint_map.HSMEndpointMapError,
-            hsm_endpoint_map.resolve, "utimaco", ["eu-de-1a"],
+            hsm_endpoint_map.resolve, "utimaco",
+            [{"availability_zone": "eu-de-1a", "port": 4009}],
         )
 
     def test_load_rejects_missing_keys(self):
         self._set_entries([json.dumps({"vendor": "utimaco"})])
         self.assertRaises(
             hsm_endpoint_map.HSMEndpointMapError,
-            hsm_endpoint_map.resolve, "utimaco", ["eu-de-1a"],
+            hsm_endpoint_map.resolve, "utimaco",
+            [{"availability_zone": "eu-de-1a", "port": 4009}],
         )
 
     def test_load_rejects_unknown_keys(self):
@@ -123,39 +172,21 @@ class WhenTestingHSMEndpointMap(test_utils.BaseTestCase):
                 "vendor": "utimaco",
                 "availability_zone": "eu-de-1a",
                 "host": "10.0.0.1",
-                "port": 4001,
                 "extra": "nope",
             }),
         ])
         self.assertRaises(
             hsm_endpoint_map.HSMEndpointMapError,
-            hsm_endpoint_map.resolve, "utimaco", ["eu-de-1a"],
+            hsm_endpoint_map.resolve, "utimaco",
+            [{"availability_zone": "eu-de-1a", "port": 4009}],
         )
 
-    def test_load_rejects_out_of_range_port(self):
-        self._set_entries([_entry(port=0)])
+    def test_load_rejects_invalid_host(self):
+        self._set_entries([_entry(host="")])
         self.assertRaises(
             hsm_endpoint_map.HSMEndpointMapError,
-            hsm_endpoint_map.resolve, "utimaco", ["eu-de-1a"],
-        )
-        hsm_endpoint_map.reset_cache()
-        CONF.clear_override("entry", group="hsm_endpoint_map")
-        self._set_entries([_entry(port=70000)])
-        self.assertRaises(
-            hsm_endpoint_map.HSMEndpointMapError,
-            hsm_endpoint_map.resolve, "utimaco", ["eu-de-1a"],
-        )
-
-    def test_load_rejects_non_integer_port(self):
-        self._set_entries([json.dumps({
-            "vendor": "utimaco",
-            "availability_zone": "eu-de-1a",
-            "host": "10.0.0.1",
-            "port": "4001",
-        })])
-        self.assertRaises(
-            hsm_endpoint_map.HSMEndpointMapError,
-            hsm_endpoint_map.resolve, "utimaco", ["eu-de-1a"],
+            hsm_endpoint_map.resolve, "utimaco",
+            [{"availability_zone": "eu-de-1a", "port": 4009}],
         )
 
     def test_load_rejects_duplicate_entry(self):
