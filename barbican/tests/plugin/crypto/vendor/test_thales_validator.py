@@ -54,7 +54,7 @@ class WhenValidatingThalesKeys(utils.BaseTestCase):
         self.validator = thales.ThalesValidator()
         self.endpoints = [{"host": "h", "port": 1792, "order": 0}]
         self.args = argparse.Namespace(
-            password="pw",
+            pin="pw",
             token_serial_number=None,
             slot_id=3,
             token_label="tok",

@@ -21,7 +21,7 @@ from barbican.plugin.crypto.vendor import base
 
 LOG = utils.getLogger(__name__)
 
-_DEFAULT_PKCS11_LIBRARY_PATH = "/opt/hsm/lib/pkcs11.so"
+_DEFAULT_PKCS11_LIBRARY_PATH = "/utimaco/lib/libcs_pkcs11_R3.so"
 _FAILOVER_INTERVAL = 5
 
 
@@ -107,7 +107,7 @@ class UtimacoValidator(base.VendorValidator):
             os.environ["CS_PKCS11_R3_CFG"] = tmp.name
             p11 = pkcs11.PKCS11(
                 library_path=lib,
-                login_passphrase=args.password,
+                login_passphrase=args.pin,
                 slot_id=slot_id,
                 token_serial_number=None,
                 token_labels=None,
