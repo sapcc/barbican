@@ -31,18 +31,20 @@ import uuid
 from oslo_utils import timeutils
 from sqlalchemy import exc as sa_exc
 
+from oslo_config import cfg
+
 from barbican.common import exception
 from barbican.common import secret_store_resolver
 from barbican.common import utils
 from barbican.model import models
 from barbican.model import repositories
 from barbican.plugin.crypto import hsm_config_key
+from barbican.plugin.crypto import multitenant_p11_crypto
 from barbican.plugin.crypto import vendor as vendor_pkg
 from barbican.plugin import resources as plugin_res
 
 LOG = utils.getLogger(__name__)
 
-DEFAULT_CONFIG_KEY_PATH = "/mnt/hsm-config-key"
 _PIN_CONTENT_TYPE = "text/plain"
 _SUPPORTED_VENDORS = frozenset({"utimaco"})
 
@@ -74,7 +76,7 @@ class TargetStoreUnavailable(TokenConfigError):
 class _VendorArgs(object):
     """Attribute that matches what vendor validators expect."""
 
-    def __init__(self, fields, pin, library_path=None):
+    def __init__(self, fields, pin, hmac_key_type=None):
         self.vendor_type = fields["vendor_type"]
         self.mkek_label = fields["mkek_label"]
         self.hmac_label = fields["hmac_label"]
@@ -83,7 +85,7 @@ class _VendorArgs(object):
         self.token_serial_number = fields.get("token_serial_number")
         self.cluster_mode = fields.get("cluster_mode", "loadbalance")
         self.pin = pin
-        self.library_path = library_path
+        self.hmac_key_type = hmac_key_type
 
 
 def resolve_target_store(vendor_type):
@@ -139,7 +141,8 @@ def resolve_pin_by_id(pin_secret_id, project_model):
     return secret, plaintext
 
 
-def run_vendor_validation(fields, endpoints, pin, library_path=None):
+def run_vendor_validation(fields, endpoints, pin,
+                          library_path=None, hmac_key_type=None):
     """Dispatch to the vendor validator for `fields["vendor_type"]`.
 
     Runs both `validate_args` and `validate_keys` (opens an
@@ -153,7 +156,7 @@ def run_vendor_validation(fields, endpoints, pin, library_path=None):
         )
     validator = vendor_pkg.VALIDATORS[vendor_type]
 
-    args = _VendorArgs(fields, pin, library_path=library_path)
+    args = _VendorArgs(fields, pin, hmac_key_type=hmac_key_type)
     try:
         validator.validate_args(args)
         validator.validate_keys(
@@ -164,13 +167,12 @@ def run_vendor_validation(fields, endpoints, pin, library_path=None):
     return validator
 
 
-def encrypt_pin_envelope(plaintext, config_key_path=None):
+def encrypt_pin_envelope(plaintext):
     """Load the HSM config key and encrypt `plaintext` into the envelope
     stored on `ProjectTokenConfig.credentials`.
     """
-    path = config_key_path or DEFAULT_CONFIG_KEY_PATH
     try:
-        key = hsm_config_key.load_config_key(path)
+        key = hsm_config_key.load_config_key(cfg.CONF.config_key_path)
         return hsm_config_key.encrypt_pin(plaintext, key)
     except Exception as exc:
         raise ConfigKeyUnavailable(str(exc)) from exc
@@ -215,8 +217,8 @@ def rotate_pin_secret(old_secret, plaintext, external_project_id,
     secret store, then delete `old_secret`. Returns the new secret.
     """
     new_secret = models.Secret({
-        "name": f"HSM CU PIN ({timeutils.utcnow().isoformat()})",
-        "secret_type": "passphrase",
+        "name": old_secret.name,
+        "secret_type": old_secret.secret_type,
     })
     new_secret, _ = plugin_res.store_secret(
         unencrypted_raw=plaintext,
@@ -231,22 +233,55 @@ def rotate_pin_secret(old_secret, plaintext, external_project_id,
     return new_secret
 
 
+def assert_no_existing_token_config(project_id):
+    """Raise `AlreadyExists` if a token config already exists for
+    `project_id`.
+    """
+    tc_repo = repositories.get_project_token_config_repository()
+    if tc_repo.get_by_project_id(
+            project_id, suppress_exception=True) is not None:
+        raise AlreadyExists(
+            "a token config already exists"
+        )
+
+
+def resolve_plugin_options(target_store):
+    """Look up `(library_path, hmac_key_type)` for `target_store` from
+    `[multitenant_p11_crypto_plugin:<name>]`.
+    """
+    plugin_name = getattr(target_store, "crypto_plugin", None)
+    if not plugin_name:
+        return None, None
+    section = f"multitenant_p11_crypto_plugin:{plugin_name}"
+    try:
+        group = getattr(multitenant_p11_crypto.CONF, section)
+    except (cfg.NoSuchOptError, cfg.NoSuchGroupError):
+        return None, None
+    return (
+        getattr(group, "library_path", None),
+        getattr(group, "hmac_key_type", None),
+    )
+
+
 def create_token_config(project, fields, endpoints, pin_secret,
                         pin_plaintext, target_store,
                         external_project_id,
-                        library_path=None, config_key_path=None,
+                        library_path=None,
+                        hmac_key_type=None,
                         skip_hsm_checks=False):
     """End-to-end onboarding transaction."""
-    tc_repo = repositories.get_project_token_config_repository()
-    if tc_repo.get_by_project_id(
-            project.id, suppress_exception=True) is not None:
-        raise AlreadyExists(
-            "a token config already exists for this project"
-        )
+    assert_no_existing_token_config(project.id)
+
+    resolved_lib, resolved_hmac = resolve_plugin_options(target_store)
+    if library_path is None:
+        library_path = resolved_lib
+    if hmac_key_type is None:
+        hmac_key_type = resolved_hmac
 
     if not skip_hsm_checks:
         validator = run_vendor_validation(
-            fields, endpoints, pin_plaintext, library_path=library_path,
+            fields, endpoints, pin_plaintext,
+            library_path=library_path, hmac_key_type=hmac_key_type,
         )
     else:
         vendor_type = fields["vendor_type"]
@@ -257,13 +292,14 @@ def create_token_config(project, fields, endpoints, pin_secret,
             )
         validator = vendor_pkg.VALIDATORS[vendor_type]
 
-    envelope = encrypt_pin_envelope(pin_plaintext, config_key_path)
+    envelope = encrypt_pin_envelope(pin_plaintext)
 
     try:
         row = build_token_config_row(
             fields, endpoints, envelope, project.id,
             validator=validator, pin=pin_plaintext,
         )
+        tc_repo = repositories.get_project_token_config_repository()
         tc_repo.create_from(row)
 
         pss_repo = repositories.get_project_secret_store_repository()
@@ -290,9 +326,9 @@ def create_token_config(project, fields, endpoints, pin_secret,
     return row, new_pin_secret
 
 
-def patch_pin_envelope(tc, pin_plaintext, config_key_path=None):
+def patch_pin_envelope(tc, pin_plaintext):
     """Re-encrypt the PIN envelope on an existing `ProjectTokenConfig`."""
-    envelope = encrypt_pin_envelope(pin_plaintext, config_key_path)
+    envelope = encrypt_pin_envelope(pin_plaintext)
     try:
         tc.credentials = envelope
         tc.updated_at = timeutils.utcnow()

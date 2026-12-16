@@ -430,7 +430,7 @@ class SAPCommands(object):
         dest="vendor_type",
         metavar="<vendor-type>",
         choices=["utimaco"],
-        help="HSM vendor type (utimaco|thales)",
+        help="HSM vendor type (utimaco)",
     )
     @args(
         "--external-project-id",
@@ -503,17 +503,6 @@ class SAPCommands(object):
         help="HMAC key label stored on this token",
     )
     @args(
-        "--config-key-path",
-        dest="config_key_path",
-        metavar="<config-key-path>",
-        default="/mnt/hsm-config-key",
-        help=(
-            "Path to the base64 file holding the 32-byte AES-256 HSM config "
-            "key used to encrypt the token CU-PIN at rest. Barbican never "
-            "generates this key; creation fails if it is missing or invalid."
-        ),
-    )
-    @args(
         "--skip-hsm-checks",
         dest="skip_hsm_checks",
         action="store_true",
@@ -542,7 +531,6 @@ class SAPCommands(object):
         token_serial_number=None,
         mkek_label=None,
         hmac_label=None,
-        config_key_path="/mnt/hsm-config-key",
         skip_hsm_checks=False,
         cluster_mode="loadbalance",
         debug=False,
@@ -557,7 +545,6 @@ class SAPCommands(object):
             token_serial_number=token_serial_number,
             mkek_label=mkek_label,
             hmac_label=hmac_label,
-            config_key_path=config_key_path,
             skip_hsm_checks=skip_hsm_checks,
             cluster_mode=cluster_mode,
             debug=debug,

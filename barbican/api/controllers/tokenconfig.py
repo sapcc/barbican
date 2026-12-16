@@ -173,6 +173,8 @@ class TokenConfigController(controllers.ACLMixin):
             _, pin_plaintext = svc.resolve_pin_by_id(
                 data["pin_secret_ref"], project,
             )
+            store = svc.get_preferred_store(project.id)
+            lib_path, hmac_type = svc.resolve_plugin_options(store)
             svc.run_vendor_validation(
                 {
                     "vendor_type": tc.vendor_type,
@@ -185,12 +187,12 @@ class TokenConfigController(controllers.ACLMixin):
                     "cluster_mode": tc.cluster_mode,
                 },
                 tc.endpoints, pin_plaintext,
+                library_path=lib_path, hmac_key_type=hmac_type,
             )
             svc.patch_pin_envelope(tc, pin_plaintext)
         except svc.TokenConfigError as exc:
             _abort_service_error(exc)
 
-        store = svc.get_preferred_store(project.id)
         LOG.info(
             "Rotated PIN for project %s token config %s",
             external_project_id, tc.id,

@@ -69,7 +69,15 @@ def _parse_entry(raw, index):
 
 
 def _load_map():
-    entries = CONF.hsm_endpoint_map.entry or []
+    # oslo_config's find_config_files can return the same config file twice.
+    seen_raw = set()
+    entries = []
+    for raw in CONF.hsm_endpoint_map.entry or []:
+        if raw in seen_raw:
+            continue
+        seen_raw.add(raw)
+        entries.append(raw)
+
     result = {}
     for i, raw in enumerate(entries):
         parsed = _parse_entry(raw, i)

@@ -174,15 +174,6 @@ multitenant_p11_crypto_plugin_opts = [
         ),
         default=False,
     ),
-    cfg.StrOpt(
-        "config_key_path",
-        default="/mnt/hsm-config-key",
-        help=u._(
-            "Path to the base64 file holding the 32-byte AES-256 HSM config "
-            "key used to decrypt the stored CU-PIN at rest. Barbican never "
-            "generates this key; login fails if it is missing or invalid."
-        ),
-    ),
 ]
 
 
@@ -416,7 +407,7 @@ class MultitenantP11CryptoPlugin(p11_crypto.P11CryptoPlugin):
         self.key_wrap_mechanism = self.conf.key_wrap_mechanism
         self.key_wrap_gen_iv = self.conf.key_wrap_generate_iv
         self.os_locking_ok = self.conf.os_locking_ok
-        self.config_key_path = self.conf.config_key_path
+        self.config_key_path = CONF.config_key_path
         self.pkek_length = self.conf.pkek_length
         self.pkek_cache_ttl = self.conf.pkek_cache_ttl
         self.pkek_cache_limit = self.conf.pkek_cache_limit

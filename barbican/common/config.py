@@ -52,6 +52,11 @@ common_opts = [
     cfg.IntOpt('max_allowed_secret_in_bytes',
                default=DEFAULT_MAX_SECRET_BYTES,
                help=u._("Maximum allowed secret size in bytes.")),
+    cfg.StrOpt('config_key_path',
+               default='/mnt/hsm-config-key',
+               help=u._("Path to the base64 file holding the 32-byte "
+                        "AES-256 HSM config key used to encrypt/decrypt "
+                        "the stored CU-PIN at rest.")),
 ]
 
 host_opts = [

@@ -121,6 +121,7 @@ def create_token_config(args):
     LOG.info("[ Step 3 ] Resolving project %s...", args.external_project_id)
     project = resources.get_or_create_project(args.external_project_id)
     LOG.debug("Barbican project id: %s", project.id)
+    svc.assert_no_existing_token_config(project.id)
 
     # Step 4: auto-detect target secret store.
     LOG.info("[ Step 4 ] Resolving target secret store...")
@@ -152,7 +153,6 @@ def create_token_config(args):
         pin_plaintext=pin_plaintext,
         target_store=target_store,
         external_project_id=args.external_project_id,
-        config_key_path=getattr(args, "config_key_path", None),
         skip_hsm_checks=getattr(args, "skip_hsm_checks", False),
     )
 

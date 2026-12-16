@@ -117,11 +117,14 @@ class UtimacoValidator(base.VendorValidator):
             )
             session = p11.get_session()
             try:
-                for label, kind in [
-                    (args.mkek_label, "MKEK"),
-                    (args.hmac_label, "HMAC"),
+                hmac_key_type = (
+                    getattr(args, "hmac_key_type", None) or "CKK_AES"
+                )
+                for label, kind, key_type in [
+                    (args.mkek_label, "MKEK", "CKK_AES"),
+                    (args.hmac_label, "HMAC", hmac_key_type),
                 ]:
-                    handle = p11.get_key_handle("CKK_AES", label, session)
+                    handle = p11.get_key_handle(key_type, label, session)
                     if handle is None:
                         raise RuntimeError(
                             f"{kind} key '{label}' not found on HSM"
