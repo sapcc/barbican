@@ -38,7 +38,7 @@ from barbican.common import secret_store_resolver
 from barbican.common import utils
 from barbican.model import models
 from barbican.model import repositories
-from barbican.plugin.crypto import hsm_config_key
+from barbican.common import hsm_config_key
 from barbican.plugin.crypto import multitenant_p11_crypto
 from barbican.plugin.crypto import vendor as vendor_pkg
 from barbican.plugin import resources as plugin_res
