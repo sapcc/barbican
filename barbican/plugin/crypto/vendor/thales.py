@@ -18,7 +18,9 @@ from barbican.plugin.crypto.vendor import base
 
 LOG = utils.getLogger(__name__)
 
-_DEFAULT_PKCS11_LIBRARY_PATH = "/thales/safenet/lunaclient/libs/64/libCryptoki2.so"
+_DEFAULT_PKCS11_LIBRARY_PATH = (
+    "/thales/safenet/lunaclient/libs/64/libCryptoki2.so"
+)
 
 
 class ThalesValidator(base.VendorValidator):

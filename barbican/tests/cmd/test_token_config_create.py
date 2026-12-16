@@ -78,8 +78,10 @@ class WhenParsingEndpoints(utils.BaseTestCase):
 
 
 class BaseFlowTest(utils.BaseTestCase):
-    """The CLI is a thin adapter over token_config_service, so we mock
-    the service at the module boundary and only verify that the CLI:
+    """CLI adapter tests over token_config_service.
+
+    The CLI is a thin adapter over token_config_service, so we mock the
+    service at the module boundary and only verify that the CLI:
       * parses + resolves endpoints into the API-shaped dict,
       * auto-detects the target secret store by vendor,
       * resolves the PIN via the shared service helper,

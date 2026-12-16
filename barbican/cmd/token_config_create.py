@@ -126,7 +126,9 @@ def create_token_config(args):
     # Step 4: auto-detect target secret store.
     LOG.info("[ Step 4 ] Resolving target secret store...")
     target_store = svc.resolve_target_store(args.vendor_type)
-    LOG.debug("Target secret store: %s (%s)", target_store.name, target_store.id)
+    LOG.debug(
+        "Target secret store: %s (%s)", target_store.name, target_store.id,
+    )
 
     # Step 5: resolve the CU PIN secret.
     LOG.info("[ Step 5 ] Resolving PIN from secret %s...", args.pin_secret_ref)

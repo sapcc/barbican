@@ -34,11 +34,11 @@ from sqlalchemy import exc as sa_exc
 from oslo_config import cfg
 
 from barbican.common import exception
+from barbican.common import hsm_config_key
 from barbican.common import secret_store_resolver
 from barbican.common import utils
 from barbican.model import models
 from barbican.model import repositories
-from barbican.common import hsm_config_key
 from barbican.plugin.crypto import multitenant_p11_crypto
 from barbican.plugin.crypto import vendor as vendor_pkg
 from barbican.plugin import resources as plugin_res
@@ -104,9 +104,10 @@ def resolve_target_store(vendor_type):
 
 
 def get_preferred_store(project_id):
-    """Return the project's currently-preferred SecretStore row, or
-    `None` when the project has no preference recorded or the preferred
-    store row no longer exists.
+    """Return the project's currently-preferred SecretStore row.
+
+    Returns `None` when the project has no preference recorded or the
+    preferred store row no longer exists.
     """
     pss_repo = repositories.get_project_secret_store_repository()
     pss = pss_repo.get_secret_store_for_project(
@@ -119,8 +120,10 @@ def get_preferred_store(project_id):
 
 
 def resolve_pin_by_id(pin_secret_id, project_model):
-    """Resolve `pin_secret_id` (UUID) to `(secret_model, plaintext)` via
-    the project's current secret store."""
+    """Resolve `pin_secret_id` to `(secret_model, plaintext)`.
+
+    Fetches the secret via the project's current secret store.
+    """
     if not pin_secret_id:
         raise InvalidRequest("pin_secret_id is required")
 
@@ -168,7 +171,9 @@ def run_vendor_validation(fields, endpoints, pin,
 
 
 def encrypt_pin_envelope(plaintext):
-    """Load the HSM config key and encrypt `plaintext` into the envelope
+    """Encrypt `plaintext` into a PIN envelope.
+
+    Loads the HSM config key and encrypts `plaintext` into the envelope
     stored on `ProjectTokenConfig.credentials`.
     """
     try:
@@ -213,8 +218,10 @@ def build_token_config_row(fields, endpoints, envelope, project_id,
 
 def rotate_pin_secret(old_secret, plaintext, external_project_id,
                       project_model):
-    """Create a new PIN secret under the project's *current* preferred
-    secret store, then delete `old_secret`. Returns the new secret.
+    """Rotate the PIN secret under the project's preferred store.
+
+    Creates a new PIN secret under the project's *current* preferred
+    secret store, then deletes `old_secret`. Returns the new secret.
     """
     new_secret = models.Secret({
         "name": old_secret.name,
@@ -234,8 +241,9 @@ def rotate_pin_secret(old_secret, plaintext, external_project_id,
 
 
 def assert_no_existing_token_config(project_id):
-    """Raise `AlreadyExists` if a token config already exists for
-    `project_id`.
+    """Raise `AlreadyExists` if a token config already exists.
+
+    Looks up by `project_id`.
     """
     tc_repo = repositories.get_project_token_config_repository()
     if tc_repo.get_by_project_id(
@@ -246,8 +254,9 @@ def assert_no_existing_token_config(project_id):
 
 
 def resolve_plugin_options(target_store):
-    """Look up `(library_path, hmac_key_type)` for `target_store` from
-    `[multitenant_p11_crypto_plugin:<name>]`.
+    """Return `(library_path, hmac_key_type)` for `target_store`.
+
+    Reads from `[multitenant_p11_crypto_plugin:<name>]`.
     """
     plugin_name = getattr(target_store, "crypto_plugin", None)
     if not plugin_name:

@@ -66,8 +66,7 @@ def _serialize(tc, project, store, pin_secret_ref=None):
 
 
 def _abort_service_error(exc):
-    """Translate a service-layer error into an HTTP abort.
-    """
+    """Translate a service-layer error into an HTTP abort."""
     if isinstance(exc, svc.AlreadyExists):
         pecan.abort(409, u._(
             "A token config already exists"

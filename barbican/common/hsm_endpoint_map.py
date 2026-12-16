@@ -109,7 +109,9 @@ def reset_cache():
 
 
 def resolve(vendor, endpoints):
-    """Turn `[{availability_zone, port}, ...]` into the
+    """Turn tenant endpoints into stored endpoint rows.
+
+    Converts `[{availability_zone, port}, ...]` into the
     `[{host, port, order}, ...]` shape stored on
     `ProjectTokenConfig.endpoints`.
     """

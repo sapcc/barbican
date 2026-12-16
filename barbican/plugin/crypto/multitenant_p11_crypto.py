@@ -21,10 +21,10 @@ from oslo_config import cfg
 
 from barbican.common import config
 from barbican.common import exception
+from barbican.common import hsm_config_key
 from barbican.common import utils
 from barbican import i18n as u
 from barbican.model import repositories
-from barbican.common import hsm_config_key
 from barbican.plugin.crypto import p11_crypto
 from barbican.plugin.crypto.vendor import utimaco as utimaco_vendor
 
