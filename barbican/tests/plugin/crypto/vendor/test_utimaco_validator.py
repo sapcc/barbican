@@ -111,7 +111,7 @@ class WhenValidatingUtimacoKeys(utils.BaseTestCase):
         self.validator = utimaco.UtimacoValidator()
         self.endpoints = [{"host": "h", "port": 4001, "order": 0}]
         self.args = argparse.Namespace(
-            password="pw",
+            pin="pw",
             token_serial_number=None,
             slot_id=None,
             mkek_label="mkek",

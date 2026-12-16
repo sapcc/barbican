@@ -27,6 +27,7 @@ from barbican.api.controllers import containers
 from barbican.api.controllers import orders
 from barbican.api.controllers import secrets
 from barbican.api.controllers import secretstores
+from barbican.api.controllers import tokenconfig
 from barbican.api.controllers import versions
 from barbican.common import accept as common_accept
 from barbican.common import config
@@ -1431,3 +1432,72 @@ class WhenTestingSecretConsumerResource(BaseTestCase):
 
     def _invoke_on_get(self):
         self.resource.on_get(self.req, self.resp)
+
+
+class TokenConfigResource(TestableResource):
+    controller_cls = tokenconfig.TokenConfigController
+
+    def on_patch(self, req, resp, *args, **kwargs):
+        with mock.patch('pecan.request', req):
+            with mock.patch('pecan.response', resp):
+                return self.controller.on_patch(*args, **kwargs)
+
+
+class WhenTestingTokenConfigResource(BaseTestCase):
+    """RBAC tests for TokenConfigController."""
+
+    def setUp(self):
+        super().setUp()
+        self.external_project_id = '12345project'
+
+        self.project_repo = mock.MagicMock()
+        fail = mock.MagicMock(return_value=None,
+                              side_effect=self._generate_get_error())
+        self.project_repo.find_by_external_project_id = fail
+        self.setup_project_repository_mock(self.project_repo)
+
+        self.resource = TokenConfigResource()
+
+    def test_get_allows_admin(self):
+        self._assert_pass_rbac(['admin'], self._invoke_on_get)
+
+    def test_get_denies_non_admin(self):
+        self._assert_fail_rbac(
+            [None, 'reader', 'member', 'observer', 'creator', 'audit'],
+            self._invoke_on_get,
+        )
+
+    def test_post_allows_admin(self):
+        self._assert_pass_rbac(
+            ['admin'], self._invoke_on_post,
+            content_type='application/json',
+        )
+
+    def test_post_denies_non_admin(self):
+        self._assert_fail_rbac(
+            [None, 'reader', 'member', 'observer', 'creator', 'audit'],
+            self._invoke_on_post,
+            content_type='application/json',
+        )
+
+    def test_patch_allows_admin(self):
+        self._assert_pass_rbac(
+            ['admin'], self._invoke_on_patch,
+            content_type='application/json',
+        )
+
+    def test_patch_denies_non_admin(self):
+        self._assert_fail_rbac(
+            [None, 'reader', 'member', 'observer', 'creator', 'audit'],
+            self._invoke_on_patch,
+            content_type='application/json',
+        )
+
+    def _invoke_on_get(self):
+        self.resource.on_get(self.req, self.resp)
+
+    def _invoke_on_post(self):
+        self.resource.on_post(self.req, self.resp)
+
+    def _invoke_on_patch(self):
+        self.resource.on_patch(self.req, self.resp)

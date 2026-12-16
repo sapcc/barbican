@@ -18,7 +18,7 @@ import os
 
 import fixtures
 
-from barbican.plugin.crypto import hsm_config_key
+from barbican.common import hsm_config_key
 from barbican.tests import utils
 
 TEST_KEY = b"\x01" * hsm_config_key.KEY_LEN

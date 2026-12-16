@@ -14,202 +14,127 @@
 #    under the License.
 
 import argparse
-import base64
-import os
 from unittest import mock
 
 import fixtures
 
 from barbican.cmd import token_config_create
-from barbican.plugin.crypto import hsm_config_key
 from barbican.tests import utils
 
-TEST_KEY = b"\x01" * hsm_config_key.KEY_LEN
-TEST_KEY_B64 = base64.b64encode(TEST_KEY)
 TEST_PIN = "sup3r-secret-pin"
 
 
 class WhenParsingEndpoints(utils.BaseTestCase):
 
-    def test_parses_full_triple(self):
+    def test_parses_valid_pair(self):
         self.assertEqual(
             token_config_create._parse_endpoint(
-                "host=10.0.0.1,port=4001,order=0"
+                "availability_zone=eu-de-1a,port=4009"
             ),
-            {"host": "10.0.0.1", "port": 4001, "order": 0},
+            {"availability_zone": "eu-de-1a", "port": 4009},
         )
 
     def test_rejects_missing_key(self):
         self.assertRaises(
             ValueError,
-            token_config_create._parse_endpoint, "host=h,port=1",
+            token_config_create._parse_endpoint,
+            "availability_zone=eu-de-1a",
         )
 
     def test_rejects_unknown_key(self):
         self.assertRaises(
             ValueError,
             token_config_create._parse_endpoint,
-            "host=h,port=1,order=0,foo=bar",
+            "availability_zone=eu-de-1a,port=4009,foo=bar",
         )
 
-    def test_rejects_non_int_port(self):
+    def test_rejects_empty_value(self):
         self.assertRaises(
             ValueError,
             token_config_create._parse_endpoint,
-            "host=h,port=nope,order=0",
+            "availability_zone=,port=4009",
+        )
+
+    def test_rejects_non_integer_port(self):
+        self.assertRaises(
+            ValueError,
+            token_config_create._parse_endpoint,
+            "availability_zone=eu-de-1a,port=nope",
         )
 
     def test_rejects_out_of_range_port(self):
-        for bad in ("0", "65536", "-1"):
+        for bad in ("0", "65536"):
             self.assertRaises(
                 ValueError,
                 token_config_create._parse_endpoint,
-                f"host=h,port={bad},order=0",
+                f"availability_zone=eu-de-1a,port={bad}",
             )
 
-    def test_rejects_negative_order(self):
-        self.assertRaises(
-            ValueError,
-            token_config_create._parse_endpoint,
-            "host=h,port=1,order=-1",
-        )
-
-    def test_rejects_empty_host(self):
-        self.assertRaises(
-            ValueError,
-            token_config_create._parse_endpoint,
-            "host=,port=1,order=0",
-        )
-
-    def test_build_endpoints_rejects_duplicate_order(self):
-        args = argparse.Namespace(endpoint=[
-            "host=a,port=1,order=0",
-            "host=b,port=2,order=0",
-        ])
-        self.assertRaises(
-            ValueError, token_config_create._build_endpoints, args
-        )
-
-    def test_build_endpoints_requires_at_least_one(self):
+    def test_rejects_empty_list(self):
         args = argparse.Namespace(endpoint=[])
         self.assertRaises(
-            ValueError, token_config_create._build_endpoints, args
+            ValueError, token_config_create._parse_endpoints, args,
         )
-
-
-class WhenCheckingConnectivity(utils.BaseTestCase):
-
-    def test_succeeds_when_all_reachable(self):
-        endpoints = [
-            {"host": "h1", "port": 1, "order": 0},
-            {"host": "h2", "port": 2, "order": 1},
-        ]
-        conn = mock.MagicMock()
-        with mock.patch(
-            "socket.create_connection", return_value=conn
-        ) as fake:
-            token_config_create._check_connectivity(endpoints)
-        self.assertEqual(fake.call_count, 2)
-
-    def test_raises_listing_all_unreachable(self):
-        endpoints = [
-            {"host": "h1", "port": 1, "order": 0},
-            {"host": "h2", "port": 2, "order": 1},
-        ]
-        with mock.patch(
-            "socket.create_connection", side_effect=OSError("boom")
-        ):
-            exc = self.assertRaises(
-                RuntimeError,
-                token_config_create._check_connectivity, endpoints,
-            )
-        self.assertIn("h1:1", str(exc))
-        self.assertIn("h2:2", str(exc))
-
-    def test_raises_if_any_endpoint_unreachable(self):
-        endpoints = [
-            {"host": "h1", "port": 1, "order": 0},
-            {"host": "h2", "port": 2, "order": 1},
-        ]
-        conn = mock.MagicMock()
-
-        def side_effect(addr, timeout):
-            if addr[0] == "h2":
-                raise OSError("down")
-            return conn
-
-        with mock.patch(
-            "socket.create_connection", side_effect=side_effect
-        ):
-            exc = self.assertRaises(
-                RuntimeError,
-                token_config_create._check_connectivity, endpoints,
-            )
-        self.assertIn("h2:2", str(exc))
-        self.assertNotIn("h1:1", str(exc))
 
 
 class BaseFlowTest(utils.BaseTestCase):
-    """Shared fixtures for the create_token_config flow tests."""
+    """CLI adapter tests over token_config_service.
 
-    vendor_type = "utimaco"
+    The CLI is a thin adapter over token_config_service, so we mock the
+    service at the module boundary and only verify that the CLI:
+      * parses + resolves endpoints into the API-shaped dict,
+      * auto-detects the target secret store by vendor,
+      * resolves the PIN via the shared service helper,
+      * calls svc.create_token_config with the right fields.
+    """
 
     def setUp(self):
         super().setUp()
-        self.tmpdir = self.useFixture(fixtures.TempDir()).path
-        self.key_path = os.path.join(self.tmpdir, "hsm-config-key")
-        with open(self.key_path, "wb") as f:
-            f.write(TEST_KEY_B64)
 
-        # Stub out every external step so only create logic runs.
-        for target in ("_setup_database", "_check_connectivity",
-                       "_get_secret_store_by_id",
-                       "_set_project_preferred_store"):
-            self.useFixture(fixtures.MockPatchObject(
-                token_config_create, target))
+        self.useFixture(fixtures.MockPatchObject(
+            token_config_create, "_setup_database"))
 
-        # Replace the vendor validator with a no-op mock.
-        self.validator = mock.Mock()
-        self.validator.build_metadata.return_value = None
-        patcher = mock.patch.dict(
-            token_config_create.vendor_pkg.VALIDATORS,
-            {self.vendor_type: self.validator},
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-        project = mock.Mock(id="project-uuid")
+        self.project = mock.Mock(id="project-uuid", external_id="proj")
         self.useFixture(fixtures.MockPatchObject(
             token_config_create.resources, "get_or_create_project",
-            return_value=project))
+            return_value=self.project))
 
-        self.repo = mock.Mock()
-        self.repo.get_by_project_id.return_value = None
-        self.repo.create_from.side_effect = lambda obj: obj
+        # hsm_endpoint_map.resolve gets the list of AZs and returns
+        # resolve now returns the full persist shape.
         self.useFixture(fixtures.MockPatchObject(
-            token_config_create.repositories,
-            "get_project_token_config_repository",
-            return_value=self.repo))
+            token_config_create.hsm_endpoint_map, "resolve",
+            return_value=[
+                {"host": "10.0.0.1", "port": 4009, "order": 0},
+            ]))
+
+        self.target_store = mock.Mock(id="store-uuid", name="Utimaco HSM")
         self.useFixture(fixtures.MockPatchObject(
-            token_config_create.repositories, "commit"))
+            token_config_create.svc, "resolve_target_store",
+            return_value=self.target_store))
+
+        self.pin_secret = mock.Mock(id="old-pin")
         self.useFixture(fixtures.MockPatchObject(
-            token_config_create.repositories, "rollback"))
+            token_config_create.svc, "resolve_pin_by_id",
+            return_value=(self.pin_secret, TEST_PIN)))
+
+        self.token_config = mock.Mock(id="tc-uuid")
+        self.new_pin = mock.Mock(id="new-pin")
+        self.useFixture(fixtures.MockPatchObject(
+            token_config_create.svc, "create_token_config",
+            return_value=(self.token_config, self.new_pin)))
 
     def _args(self, **overrides):
         base = dict(
-            vendor_type=self.vendor_type,
+            vendor_type="utimaco",
             external_project_id="proj",
-            endpoint=["host=10.0.0.1,port=4001,order=0"],
+            endpoint=["availability_zone=eu-de-1a,port=4009"],
             token_label=None,
-            slot_id=None,
-            password=TEST_PIN,
-            token_config_id=None,
+            slot_id=0,
+            pin_secret_ref="pin-uuid",
             token_serial_number=None,
             mkek_label="mkek",
             hmac_label="hmac",
-            secret_store_id="store-1",
-            library_path=None,
-            config_key_path=self.key_path,
+            config_key_path=None,
             skip_hsm_checks=False,
             cluster_mode="loadbalance",
             debug=False,
@@ -219,111 +144,54 @@ class BaseFlowTest(utils.BaseTestCase):
 
 
 class WhenCreatingTokenConfig(BaseFlowTest):
-    """Vendor-neutral write path.
 
-    Validators are dispatched, endpoints are normalized from CLI
-    strings, and the PIN is encrypted before reaching the DB.
-    """
-
-    def test_pin_is_encrypted_not_plaintext(self):
-        """A valid config key encrypts the PIN into an envelope on write.
-
-        Expected: the credentials persisted to the repo are an AES-256-GCM
-        envelope that decrypts back to the PIN, and the plaintext PIN
-        never appears in the stored value.
-        """
+    def test_delegates_to_service(self):
         token_config_create.create_token_config(self._args())
 
-        self.assertTrue(self.repo.create_from.called)
-        stored = self.repo.create_from.call_args[0][0].credentials
-        self.assertEqual(hsm_config_key.ALG, stored["alg"])
-        self.assertNotIn("password", stored)
-        self.assertNotIn(TEST_PIN, stored["ciphertext"])
+        token_config_create.svc.create_token_config.assert_called_once()
+        call = token_config_create.svc.create_token_config.call_args.kwargs
+        self.assertIs(self.project, call["project"])
+        self.assertIs(self.pin_secret, call["pin_secret"])
+        self.assertEqual(TEST_PIN, call["pin_plaintext"])
+        self.assertIs(self.target_store, call["target_store"])
+        self.assertEqual("proj", call["external_project_id"])
         self.assertEqual(
-            TEST_PIN, hsm_config_key.decrypt_pin(stored, TEST_KEY))
-
-    def test_missing_key_aborts_before_db_write(self):
-        args = self._args(config_key_path=os.path.join(self.tmpdir, "nope"))
-        self.assertRaises(hsm_config_key.HSMConfigKeyError,
-                          token_config_create.create_token_config, args)
-        self.assertFalse(self.repo.create_from.called)
-
-    def test_invalid_key_aborts_before_db_write(self):
-        bad_path = os.path.join(self.tmpdir, "bad-key")
-        with open(bad_path, "wb") as f:
-            f.write(base64.b64encode(b"\x01" * 16))
-        args = self._args(config_key_path=bad_path)
-        self.assertRaises(hsm_config_key.HSMConfigKeyError,
-                          token_config_create.create_token_config, args)
-        self.assertFalse(self.repo.create_from.called)
-
-    def test_endpoints_normalized_onto_row(self):
-        """CLI --endpoint strings are parsed into the model shape."""
-        args = self._args(endpoint=[
-            "host=10.0.0.1,port=4001,order=0",
-            "host=10.0.0.2,port=4002,order=1",
-        ])
-        token_config_create.create_token_config(args)
-        row = self.repo.create_from.call_args[0][0]
-        self.assertEqual(row.endpoints, [
-            {"host": "10.0.0.1", "port": 4001, "order": 0},
-            {"host": "10.0.0.2", "port": 4002, "order": 1},
-        ])
-        self.assertEqual(row.vendor_type, "utimaco")
-
-    def test_cluster_mode_written_to_row(self):
-        """--cluster-mode is persisted on the row (default loadbalance)."""
-        token_config_create.create_token_config(self._args())
-        row = self.repo.create_from.call_args[0][0]
-        self.assertEqual(row.cluster_mode, "loadbalance")
-
-        self.repo.reset_mock()
-        token_config_create.create_token_config(
-            self._args(cluster_mode="failover")
+            {
+                "vendor_type": "utimaco",
+                "mkek_label": "mkek",
+                "hmac_label": "hmac",
+                "slot_id": 0,
+                "token_label": None,
+                "token_serial_number": None,
+                "cluster_mode": "loadbalance",
+            },
+            call["fields"],
         )
-        row = self.repo.create_from.call_args[0][0]
-        self.assertEqual(row.cluster_mode, "failover")
+        self.assertEqual(
+            [{"host": "10.0.0.1", "port": 4009, "order": 0}],
+            call["endpoints"],
+        )
 
-    def test_utimaco_auto_populates_slot_zero(self):
-        """Utimaco rows auto-populate slot_id='0' when caller omits it."""
-        token_config_create.create_token_config(self._args())
-        row = self.repo.create_from.call_args[0][0]
-        self.assertEqual(row.slot_id, "0")
-
-    def test_vendor_validator_dispatched(self):
-        """Validators are called with parsed endpoints + args."""
-        token_config_create.create_token_config(self._args())
-        self.validator.validate_args.assert_called_once()
-        self.validator.validate_keys.assert_called_once()
-        call_endpoints = self.validator.validate_keys.call_args[0][0]
-        self.assertEqual(call_endpoints[0]["host"], "10.0.0.1")
-
-    def test_unknown_vendor_type_rejected(self):
-        args = self._args(vendor_type="acme")
+    def test_rejects_missing_required_arg(self):
         self.assertRaises(
             ValueError,
-            token_config_create.create_token_config, args,
+            token_config_create.create_token_config,
+            self._args(mkek_label=None),
         )
-        self.assertFalse(self.repo.create_from.called)
 
-    def test_skip_hsm_checks_bypasses_connectivity_and_key_lookup(self):
+    def test_rejects_missing_slot_id(self):
+        self.assertRaises(
+            ValueError,
+            token_config_create.create_token_config,
+            self._args(slot_id=None),
+        )
+
+    def test_passes_skip_hsm_checks_through(self):
         token_config_create.create_token_config(
             self._args(skip_hsm_checks=True)
         )
-        token_config_create._check_connectivity.assert_not_called()
-        self.validator.validate_keys.assert_not_called()
-
-    def test_idempotent_when_row_exists(self):
-        """Existing row short-circuits the flow before any HSM work."""
-        existing = mock.Mock(id="existing-uuid")
-        self.repo.get_by_project_id.return_value = existing
-        token_config_create.create_token_config(self._args())
-        self.assertFalse(self.repo.create_from.called)
-        token_config_create._check_connectivity.assert_not_called()
-        self.validator.validate_keys.assert_not_called()
-
-    def test_vendor_metadata_persisted_when_validator_returns_dict(self):
-        self.validator.build_metadata.return_value = {"foo": "bar"}
-        token_config_create.create_token_config(self._args())
-        row = self.repo.create_from.call_args[0][0]
-        self.assertEqual(row.vendor_metadata, {"foo": "bar"})
+        self.assertIs(
+            True,
+            token_config_create.svc.create_token_config.call_args
+            .kwargs["skip_hsm_checks"],
+        )

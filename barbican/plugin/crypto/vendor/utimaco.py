@@ -21,7 +21,7 @@ from barbican.plugin.crypto.vendor import base
 
 LOG = utils.getLogger(__name__)
 
-_DEFAULT_PKCS11_LIBRARY_PATH = "/opt/hsm/lib/pkcs11.so"
+_DEFAULT_PKCS11_LIBRARY_PATH = "/utimaco/lib/libcs_pkcs11_R3.so"
 _FAILOVER_INTERVAL = 5
 
 
@@ -107,7 +107,7 @@ class UtimacoValidator(base.VendorValidator):
             os.environ["CS_PKCS11_R3_CFG"] = tmp.name
             p11 = pkcs11.PKCS11(
                 library_path=lib,
-                login_passphrase=args.password,
+                login_passphrase=args.pin,
                 slot_id=slot_id,
                 token_serial_number=None,
                 token_labels=None,
@@ -117,11 +117,14 @@ class UtimacoValidator(base.VendorValidator):
             )
             session = p11.get_session()
             try:
-                for label, kind in [
-                    (args.mkek_label, "MKEK"),
-                    (args.hmac_label, "HMAC"),
+                hmac_key_type = (
+                    getattr(args, "hmac_key_type", None) or "CKK_AES"
+                )
+                for label, kind, key_type in [
+                    (args.mkek_label, "MKEK", "CKK_AES"),
+                    (args.hmac_label, "HMAC", hmac_key_type),
                 ]:
-                    handle = p11.get_key_handle("CKK_AES", label, session)
+                    handle = p11.get_key_handle(key_type, label, session)
                     if handle is None:
                         raise RuntimeError(
                             f"{kind} key '{label}' not found on HSM"

@@ -421,16 +421,16 @@ class SAPCommands(object):
 
     create_token_config_description = (
         "Register a project token config: validate connectivity and key "
-        "existence, create the project_token_configs row, and set the "
-        "project preferred secret store."
+        "existence, create the project token config, and set the project"
+        " preferred secret store. Identical to POST /v1/token-config."
     )
 
     @args(
         "--vendor-type",
         dest="vendor_type",
         metavar="<vendor-type>",
-        choices=["utimaco", "thales"],
-        help="HSM vendor type (utimaco|thales)",
+        choices=["utimaco"],
+        help="HSM vendor type (utimaco)",
     )
     @args(
         "--external-project-id",
@@ -442,14 +442,14 @@ class SAPCommands(object):
     @args(
         "--endpoint",
         dest="endpoint",
-        metavar="host=H,port=P,order=O",
+        metavar="availability_zone=AZ,port=P",
         action="append",
         default=[],
         help=(
-            "HSM endpoint spec. Repeatable; at least one required. Each "
-            "value must contain host, port, and order (e.g. "
-            "'host=10.0.0.1,port=4001,order=0'). Lower order = higher "
-            "priority. All order values must be unique across endpoints."
+            "Endpoint descriptor. Repeatable; at least one required. "
+            "Each value must contain availability_zone and port "
+            "(e.g. 'availability_zone=eu-de-1a,port=4009'). The CLI "
+            "arg order becomes the endpoint `order`."
         ),
     )
     @args(
@@ -457,7 +457,7 @@ class SAPCommands(object):
         "-t",
         dest="token_label",
         metavar="<token-label>",
-        help="Token label (optional; used for slot resolution)",
+        help="Token label (optional)",
     )
     @args(
         "--slot-id",
@@ -465,27 +465,19 @@ class SAPCommands(object):
         dest="slot_id",
         type=int,
         metavar="<slot-id>",
-        help="Slot ID (optional; used for slot resolution)",
+        help="HSM slot ID (required)",
     )
     @args(
-        "--password",
-        dest="password",
-        metavar="<password>",
-        help="Password/PIN for the token",
-    )
-    @args(
-        "--token-config-id",
-        dest="token_config_id",
-        metavar="<token-config-id>",
-        help="Override the token config UUID (default: generated)",
+        "--pin-secret-ref",
+        dest="pin_secret_ref",
+        metavar="<pin-secret-ref>",
+        help="UUID of the Barbican secret holding the CU PIN",
     )
     @args(
         "--token-serial-number",
         dest="token_serial_number",
         metavar="<token-serial-number>",
-        help=(
-            "Token serial number"
-        ),
+        help="Token serial number (optional)",
     )
     @args(
         "--cluster-mode",
@@ -509,31 +501,6 @@ class SAPCommands(object):
         dest="hmac_label",
         metavar="<hmac-label>",
         help="HMAC key label stored on this token",
-    )
-    @args(
-        "--secret-store-id",
-        dest="secret_store_id",
-        metavar="<secret-store-id>",
-        default=None,
-        help="ID of the secret store to set as the project preferred store",
-    )
-    @args(
-        "--library-path",
-        dest="library_path",
-        metavar="<library-path>",
-        default=None,
-        help="Path to the PKCS11 shared library on this host",
-    )
-    @args(
-        "--config-key-path",
-        dest="config_key_path",
-        metavar="<config-key-path>",
-        default="/mnt/secrets/hsm-config-key",
-        help=(
-            "Path to the base64 file holding the 32-byte AES-256 HSM config "
-            "key used to encrypt the token CU-PIN at rest. Barbican never "
-            "generates this key; creation fails if it is missing or invalid."
-        ),
     )
     @args(
         "--skip-hsm-checks",
@@ -560,14 +527,10 @@ class SAPCommands(object):
         endpoint=None,
         token_label=None,
         slot_id=None,
-        password=None,
-        token_config_id=None,
+        pin_secret_ref=None,
         token_serial_number=None,
         mkek_label=None,
         hmac_label=None,
-        secret_store_id=None,
-        library_path=None,
-        config_key_path="/mnt/secrets/hsm-config-key",
         skip_hsm_checks=False,
         cluster_mode="loadbalance",
         debug=False,
@@ -578,14 +541,10 @@ class SAPCommands(object):
             endpoint=endpoint or [],
             token_label=token_label,
             slot_id=slot_id,
-            password=password,
-            token_config_id=token_config_id,
+            pin_secret_ref=pin_secret_ref,
             token_serial_number=token_serial_number,
             mkek_label=mkek_label,
             hmac_label=hmac_label,
-            secret_store_id=secret_store_id,
-            library_path=library_path,
-            config_key_path=config_key_path,
             skip_hsm_checks=skip_hsm_checks,
             cluster_mode=cluster_mode,
             debug=debug,

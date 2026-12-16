@@ -880,3 +880,91 @@ class SecretConsumerValidator(ValidatorBase):
         self._assert_schema_is_valid(json_data, schema_name)
 
         return json_data
+
+
+class TokenConfigPostValidator(ValidatorBase):
+    """Validate a POST to /v1/token-config."""
+
+    def __init__(self):
+        self.name = "TokenConfig"
+        self.schema = {
+            "type": "object",
+            "properties": {
+                "vendor_type": {
+                    "type": "string",
+                    "enum": ["utimaco"],
+                },
+                "endpoints": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "availability_zone": {
+                                "type": "string", "minLength": 1,
+                                "maxLength": 64,
+                            },
+                            "port": {
+                                "type": "integer",
+                                "minimum": 1, "maximum": 65535,
+                            },
+                        },
+                        "required": ["availability_zone", "port"],
+                        "additionalProperties": False,
+                    },
+                },
+                "pin_secret_ref": {
+                    "type": "string", "minLength": 1, "maxLength": 128,
+                },
+                "mkek_label": {
+                    "type": "string", "minLength": 1, "maxLength": 64,
+                },
+                "hmac_label": {
+                    "type": "string", "minLength": 1, "maxLength": 64,
+                },
+                "slot_id": {"type": "integer", "minimum": 0},
+                "token_label": {
+                    "type": ["string", "null"], "maxLength": 64,
+                },
+                "token_serial_number": {
+                    "type": ["string", "null"], "maxLength": 64,
+                },
+                "cluster_mode": {
+                    "type": "string",
+                    "enum": ["loadbalance", "failover"],
+                },
+            },
+            "required": [
+                "vendor_type", "endpoints", "pin_secret_ref",
+                "mkek_label", "hmac_label", "slot_id",
+            ],
+            "additionalProperties": False,
+        }
+
+    def validate(self, json_data, parent_schema=None):
+        schema_name = self._full_name(parent_schema)
+        self._assert_schema_is_valid(json_data, schema_name)
+        json_data.setdefault("cluster_mode", "loadbalance")
+        return json_data
+
+
+class TokenConfigPatchValidator(ValidatorBase):
+    """Validate a PATCH to /v1/token-config."""
+
+    def __init__(self):
+        self.name = "TokenConfigPatch"
+        self.schema = {
+            "type": "object",
+            "properties": {
+                "pin_secret_ref": {
+                    "type": "string", "minLength": 1, "maxLength": 128,
+                },
+            },
+            "required": ["pin_secret_ref"],
+            "additionalProperties": False,
+        }
+
+    def validate(self, json_data, parent_schema=None):
+        schema_name = self._full_name(parent_schema)
+        self._assert_schema_is_valid(json_data, schema_name)
+        return json_data

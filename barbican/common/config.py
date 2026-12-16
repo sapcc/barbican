@@ -52,6 +52,11 @@ common_opts = [
     cfg.IntOpt('max_allowed_secret_in_bytes',
                default=DEFAULT_MAX_SECRET_BYTES,
                help=u._("Maximum allowed secret size in bytes.")),
+    cfg.StrOpt('config_key_path',
+               default='/mnt/hsm-config-key',
+               help=u._("Path to the base64 file holding the 32-byte "
+                        "AES-256 HSM config key used to encrypt/decrypt "
+                        "the stored CU-PIN at rest.")),
 ]
 
 host_opts = [
@@ -189,6 +194,23 @@ quota_opts = [
                help=u._('Number of CAs allowed per project'))
 ]
 
+hsm_endpoint_map_group = cfg.OptGroup(name='hsm_endpoint_map',
+                                      title='HSM Endpoint Map Options')
+
+hsm_endpoint_map_opts = [
+    cfg.MultiStrOpt(
+        'entry',
+        default=[],
+        help=u._(
+            'Repeatable entry mapping a (vendor, availability_zone) to an HSM'
+            ' endpoint. Each value must be a JSON object with keys "vendor", '
+            '"availability_zone", and "host". Example:\n'
+            '  entry = {"vendor": "utimaco", "availability_zone": "eu-de-1a", '
+            '"host": "10.0.0.1"}'
+        ),
+    ),
+]
+
 
 def list_opts():
     yield None, context_opts
@@ -199,6 +221,7 @@ def list_opts():
     yield queue_opt_group, queue_opts
     yield ks_queue_opt_group, ks_queue_opts
     yield quota_opt_group, quota_opts
+    yield hsm_endpoint_map_group, hsm_endpoint_map_opts
 
 
 # Flag to indicate barbican configuration is already parsed once or not
@@ -245,6 +268,9 @@ def new_config():
 
     conf.register_group(quota_opt_group)
     conf.register_opts(quota_opts, group=quota_opt_group)
+
+    conf.register_group(hsm_endpoint_map_group)
+    conf.register_opts(hsm_endpoint_map_opts, group=hsm_endpoint_map_group)
 
     # Update default values from libraries that carry their own oslo.config
     # initialization and configuration.
