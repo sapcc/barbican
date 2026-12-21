@@ -69,6 +69,10 @@ class AlreadyExists(TokenConfigError):
     """A ProjectTokenConfig already exists for this project."""
 
 
+class SlotInUse(TokenConfigError):
+    """Another project already uses this vendor_type + slot_id combination."""
+
+
 class TargetStoreUnavailable(TokenConfigError):
     """No usable SecretStore registered for the vendor."""
 
@@ -249,7 +253,22 @@ def assert_no_existing_token_config(project_id):
     if tc_repo.get_by_project_id(
             project_id, suppress_exception=True) is not None:
         raise AlreadyExists(
-            "a token config already exists"
+            "a token config already exists for this project"
+        )
+
+
+def assert_slot_not_in_use(vendor_type, slot_id, project_id):
+    """Raise `SlotInUse` if another project already holds this vendor + slot.
+
+    No-op when `slot_id` is None (slot not used as the token identifier).
+    """
+    if slot_id is None:
+        return
+    tc_repo = repositories.get_project_token_config_repository()
+    existing = tc_repo.get_by_vendor_slot(vendor_type, slot_id)
+    if existing is not None and existing.project_id != project_id:
+        raise SlotInUse(
+            f"slot {slot_id!r} is already assigned to another project"
         )
 
 
@@ -280,6 +299,9 @@ def create_token_config(project, fields, endpoints, pin_secret,
                         skip_hsm_checks=False):
     """End-to-end onboarding transaction."""
     assert_no_existing_token_config(project.id)
+    assert_slot_not_in_use(
+        fields["vendor_type"], fields.get("slot_id"), project.id,
+    )
 
     resolved_lib, resolved_hmac = resolve_plugin_options(target_store)
     if library_path is None:
@@ -346,3 +368,25 @@ def patch_pin_envelope(tc, pin_plaintext):
         repositories.rollback()
         raise
     return tc
+
+
+def patch_token_config_pin(tc, pin_secret, pin_plaintext,
+                           external_project_id, project_model):
+    """Re-encrypt the PIN envelope and rotate the PIN secret atomically.
+
+    Updates `tc.credentials` with a freshly-encrypted envelope, creates
+    a new internal Barbican secret for the PIN under the project's current
+    preferred store, and deletes `pin_secret`. Returns `(tc, new_secret)`.
+    """
+    envelope = encrypt_pin_envelope(pin_plaintext)
+    try:
+        tc.credentials = envelope
+        tc.updated_at = timeutils.utcnow()
+        new_pin_secret = rotate_pin_secret(
+            pin_secret, pin_plaintext, external_project_id, project_model,
+        )
+        repositories.commit()
+    except Exception:
+        repositories.rollback()
+        raise
+    return tc, new_pin_secret

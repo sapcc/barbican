@@ -39,6 +39,7 @@ def _build_endpoints(body):
         )
     except hsm_endpoint_map.HSMEndpointMapError as exc:
         pecan.abort(400, str(exc))
+        return  # unreachable in production; prevents None-return in tests
 
 
 def _serialize(tc, project, store, pin_secret_ref=None):
@@ -68,20 +69,22 @@ def _serialize(tc, project, store, pin_secret_ref=None):
 def _abort_service_error(exc):
     """Translate a service-layer error into an HTTP abort."""
     if isinstance(exc, svc.AlreadyExists):
-        pecan.abort(409, u._(
-            "A token config already exists"
-        ))
+        LOG.warning("Token config creation rejected (already exists): %s", exc)
+        pecan.abort(409, u._("A token config already exists for this project"))
+    elif isinstance(exc, svc.SlotInUse):
+        LOG.warning("Token config creation rejected (slot conflict): %s", exc)
+        pecan.abort(409, str(exc))
     elif isinstance(exc, svc.InvalidRequest):
         pecan.abort(400, str(exc))
     elif isinstance(exc, svc.HSMValidationFailed):
         LOG.warning("HSM validation failed: %s", exc)
-        pecan.abort(400, u._("HSM validation failed"))
+        pecan.abort(422, u._("HSM validation failed: %s") % exc)
     elif isinstance(exc, svc.ConfigKeyUnavailable):
-        LOG.error("HSM config key error: %s", exc)
+        LOG.error("HSM config key unavailable: %s", exc)
         pecan.abort(500, u._("HSM config key is unavailable"))
     elif isinstance(exc, svc.TargetStoreUnavailable):
-        LOG.error("SecretStore resolution failed: %s", exc)
-        pecan.abort(500, u._("No secret store found"))
+        LOG.error("No secret store found for vendor: %s", exc)
+        pecan.abort(500, u._("No secret store available for this vendor"))
     else:
         raise exc
 
@@ -90,7 +93,6 @@ class TokenConfigController(controllers.ACLMixin):
     """Controller for `/v1/token-config`."""
 
     def __init__(self):
-        LOG.debug("=== Creating TokenConfigController ===")
         super().__init__()
         self.post_validator = validators.TokenConfigPostValidator()
         self.patch_validator = validators.TokenConfigPatchValidator()
@@ -109,8 +111,12 @@ class TokenConfigController(controllers.ACLMixin):
             project.id, suppress_exception=True,
         )
         if tc is None:
-            pecan.abort(404, u._("No token config found"))
+            pecan.abort(404, u._("No token config found for this project"))
         store = svc.get_preferred_store(project.id)
+        LOG.debug(
+            "Retrieved token config %s for project %s",
+            tc.id, external_project_id,
+        )
         return _serialize(tc, project, store)
 
     @index.when(method="POST", template="json")
@@ -121,6 +127,13 @@ class TokenConfigController(controllers.ACLMixin):
         data = api.load_body(pecan.request, validator=self.post_validator)
         project = res.get_or_create_project(external_project_id)
         endpoints = _build_endpoints(data)
+
+        LOG.debug(
+            "Creating token config for project %s (vendor=%s, slot=%s, "
+            "endpoints=%d)",
+            external_project_id, data.get("vendor_type"),
+            data.get("slot_id"), len(endpoints or []),
+        )
 
         try:
             secret_store = svc.resolve_target_store(data["vendor_type"])
@@ -146,8 +159,9 @@ class TokenConfigController(controllers.ACLMixin):
         pecan.response.status = 201
         pecan.response.headers["Location"] = "/v1/token-config"
         LOG.info(
-            "Created token config %s for project %s",
+            "Created token config %s for project %s (vendor=%s, slot=%s)",
             token_config_row.id, external_project_id,
+            token_config_row.vendor_type, token_config_row.slot_id,
         )
         return _serialize(
             token_config_row, project, secret_store, new_pin_secret.id,
@@ -166,10 +180,15 @@ class TokenConfigController(controllers.ACLMixin):
             project.id, suppress_exception=True,
         )
         if tc is None:
-            pecan.abort(404, u._("No token config found"))
+            pecan.abort(404, u._("No token config found for this project"))
+
+        LOG.debug(
+            "Rotating PIN for project %s token config %s (vendor=%s)",
+            external_project_id, tc.id, tc.vendor_type,
+        )
 
         try:
-            _, pin_plaintext = svc.resolve_pin_by_id(
+            pin_secret, pin_plaintext = svc.resolve_pin_by_id(
                 data["pin_secret_ref"], project,
             )
             store = svc.get_preferred_store(project.id)
@@ -188,7 +207,10 @@ class TokenConfigController(controllers.ACLMixin):
                 tc.endpoints, pin_plaintext,
                 library_path=lib_path, hmac_key_type=hmac_type,
             )
-            svc.patch_pin_envelope(tc, pin_plaintext)
+            tc, new_pin_secret = svc.patch_token_config_pin(
+                tc, pin_secret, pin_plaintext,
+                external_project_id, project,
+            )
         except svc.TokenConfigError as exc:
             _abort_service_error(exc)
 
@@ -196,4 +218,4 @@ class TokenConfigController(controllers.ACLMixin):
             "Rotated PIN for project %s token config %s",
             external_project_id, tc.id,
         )
-        return _serialize(tc, project, store, data["pin_secret_ref"])
+        return _serialize(tc, project, store, new_pin_secret.id)

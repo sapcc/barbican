@@ -79,11 +79,14 @@ class WhenAbortingServiceError(utils.BaseTestCase):
     def test_already_exists_409(self):
         self._assert_abort(409, svc.AlreadyExists("x"))
 
+    def test_slot_in_use_409(self):
+        self._assert_abort(409, svc.SlotInUse("slot 0 in use"))
+
     def test_invalid_request_400(self):
         self._assert_abort(400, svc.InvalidRequest("x"))
 
-    def test_hsm_validation_failed_400(self):
-        self._assert_abort(400, svc.HSMValidationFailed("x"))
+    def test_hsm_validation_failed_422(self):
+        self._assert_abort(422, svc.HSMValidationFailed("x"))
 
     def test_config_key_unavailable_500(self):
         self._assert_abort(500, svc.ConfigKeyUnavailable("x"))

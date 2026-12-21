@@ -20,6 +20,97 @@ from barbican.common import token_config_service as svc
 from barbican.tests import utils
 
 
+class WhenAssertingSlotNotInUse(utils.BaseTestCase):
+
+    def test_no_op_when_slot_id_is_none(self):
+        with mock.patch(
+            "barbican.common.token_config_service.repositories"
+            ".get_project_token_config_repository"
+        ) as get_repo:
+            svc.assert_slot_not_in_use("utimaco", None, "proj-id")
+            get_repo.assert_not_called()
+
+    def test_no_conflict_when_repo_returns_none(self):
+        with mock.patch(
+            "barbican.common.token_config_service.repositories"
+            ".get_project_token_config_repository"
+        ) as get_repo:
+            get_repo.return_value.get_by_vendor_slot.return_value = None
+            svc.assert_slot_not_in_use("utimaco", 0, "proj-id")
+
+    def test_no_conflict_when_same_project_owns_slot(self):
+        existing = mock.Mock(project_id="proj-id")
+        with mock.patch(
+            "barbican.common.token_config_service.repositories"
+            ".get_project_token_config_repository"
+        ) as get_repo:
+            get_repo.return_value.get_by_vendor_slot.return_value = existing
+            svc.assert_slot_not_in_use("utimaco", 0, "proj-id")
+
+    def test_raises_slot_in_use_for_different_project(self):
+        existing = mock.Mock(project_id="other-proj")
+        with mock.patch(
+            "barbican.common.token_config_service.repositories"
+            ".get_project_token_config_repository"
+        ) as get_repo:
+            get_repo.return_value.get_by_vendor_slot.return_value = existing
+            self.assertRaises(
+                svc.SlotInUse,
+                svc.assert_slot_not_in_use, "utimaco", 0, "proj-id",
+            )
+
+
+class WhenPatchingTokenConfigPin(utils.BaseTestCase):
+
+    def setUp(self):
+        super().setUp()
+        self.tc = mock.Mock(id="tc-id", credentials=None)
+        self.pin_secret = mock.Mock()
+        self.project = mock.Mock(id="proj-id")
+        self.new_pin = mock.Mock(id="new-pin")
+
+        patchers = [
+            mock.patch(
+                "barbican.common.token_config_service.encrypt_pin_envelope",
+                return_value={"v": 1},
+            ),
+            mock.patch(
+                "barbican.common.token_config_service.rotate_pin_secret",
+                return_value=self.new_pin,
+            ),
+            mock.patch(
+                "barbican.common.token_config_service.repositories.commit",
+            ),
+            mock.patch(
+                "barbican.common.token_config_service.repositories.rollback",
+            ),
+        ]
+        for p in patchers:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_updates_credentials_and_rotates_secret(self):
+        tc, new_secret = svc.patch_token_config_pin(
+            self.tc, self.pin_secret, "pw", "ext", self.project,
+        )
+        self.assertEqual({"v": 1}, tc.credentials)
+        self.assertIs(self.new_pin, new_secret)
+
+    def test_rollback_on_error(self):
+        with mock.patch(
+            "barbican.common.token_config_service.rotate_pin_secret",
+            side_effect=RuntimeError("store down"),
+        ), mock.patch(
+            "barbican.common.token_config_service.repositories.rollback",
+        ) as rollback:
+            self.assertRaises(
+                RuntimeError,
+                svc.patch_token_config_pin,
+                self.tc, self.pin_secret, "pw", "ext", self.project,
+            )
+            rollback.assert_called_once()
+
+
 class WhenResolvingTargetStore(utils.BaseTestCase):
 
     def test_wraps_resolver_error(self):
@@ -125,6 +216,7 @@ class WhenCreatingTokenConfig(utils.BaseTestCase):
 
         self.tc_repo = mock.Mock()
         self.tc_repo.get_by_project_id.return_value = None
+        self.tc_repo.get_by_vendor_slot.return_value = None
         self.tc_repo.create_from.side_effect = lambda o: o
 
         self.pss_repo = mock.Mock()
@@ -191,6 +283,24 @@ class WhenCreatingTokenConfig(utils.BaseTestCase):
             pin_plaintext="pw", target_store=self.target_store,
             external_project_id="ext",
         )
+
+    def test_rejects_slot_in_use_by_another_project(self):
+        other_tc = mock.Mock(project_id="other-proj")
+        with mock.patch(
+            "barbican.common.token_config_service.repositories"
+            ".get_project_token_config_repository"
+        ) as get_repo:
+            tc_repo = mock.Mock()
+            tc_repo.get_by_project_id.return_value = None
+            tc_repo.get_by_vendor_slot.return_value = other_tc
+            get_repo.return_value = tc_repo
+            self.assertRaises(
+                svc.SlotInUse, svc.create_token_config,
+                project=self.project, fields=self.fields,
+                endpoints=self.endpoints, pin_secret=self.pin_secret,
+                pin_plaintext="pw", target_store=self.target_store,
+                external_project_id="ext",
+            )
 
     def test_constraint_race_becomes_already_exists(self):
         self.tc_repo.create_from.side_effect = exception.ConstraintCheck(
