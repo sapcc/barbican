@@ -71,9 +71,6 @@ def _abort_service_error(exc):
     if isinstance(exc, svc.AlreadyExists):
         LOG.warning("Token config creation rejected (already exists): %s", exc)
         pecan.abort(409, u._("A token config already exists for this project"))
-    elif isinstance(exc, svc.SlotInUse):
-        LOG.warning("Token config creation rejected (slot conflict): %s", exc)
-        pecan.abort(409, str(exc))
     elif isinstance(exc, svc.InvalidRequest):
         pecan.abort(400, str(exc))
     elif isinstance(exc, svc.HSMValidationFailed):

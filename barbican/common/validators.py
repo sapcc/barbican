@@ -936,7 +936,7 @@ class TokenConfigPostValidator(ValidatorBase):
             },
             "required": [
                 "vendor_type", "endpoints", "pin_secret_ref",
-                "mkek_label", "hmac_label", "slot_id",
+                "mkek_label", "hmac_label",
             ],
             "additionalProperties": False,
         }

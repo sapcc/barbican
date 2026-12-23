@@ -2627,22 +2627,6 @@ class ProjectTokenConfigRepo(BaseRepo):
 
         return entity
 
-    def get_by_vendor_slot(self, vendor_type, slot_id, session=None):
-        """Return first active config with matching vendor_type + slot_id.
-
-        Returns None when no match exists.
-        """
-        session = self.get_session(session)
-        return (
-            session.query(models.ProjectTokenConfig)
-            .filter_by(
-                vendor_type=vendor_type,
-                slot_id=str(slot_id),
-                deleted=False,
-            )
-            .first()
-        )
-
     def _build_get_project_entities_query(self, project_id, session):
         """Builds query for getting project token config for a project.
 

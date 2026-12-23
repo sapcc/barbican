@@ -1858,10 +1858,10 @@ class WhenTestingTokenConfigPostValidator(utils.BaseTestCase):
         self.assertRaises(excep.InvalidObject,
                           self.validator.validate, self.body)
 
-    def test_rejects_missing_slot_id(self):
+    def test_accepts_missing_slot_id(self):
         del self.body["slot_id"]
-        self.assertRaises(excep.InvalidObject,
-                          self.validator.validate, self.body)
+        result = self.validator.validate(self.body)
+        self.assertNotIn("slot_id", result)
 
     def test_rejects_non_integer_slot_id(self):
         self.body["slot_id"] = "0"

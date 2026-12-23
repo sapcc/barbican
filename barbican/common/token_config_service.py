@@ -69,10 +69,6 @@ class AlreadyExists(TokenConfigError):
     """A ProjectTokenConfig already exists for this project."""
 
 
-class SlotInUse(TokenConfigError):
-    """Another project already uses this vendor_type + slot_id combination."""
-
-
 class TargetStoreUnavailable(TokenConfigError):
     """No usable SecretStore registered for the vendor."""
 
@@ -84,7 +80,7 @@ class _VendorArgs(object):
         self.vendor_type = fields["vendor_type"]
         self.mkek_label = fields["mkek_label"]
         self.hmac_label = fields["hmac_label"]
-        self.slot_id = fields["slot_id"]
+        self.slot_id = fields.get("slot_id")
         self.token_label = fields.get("token_label")
         self.token_serial_number = fields.get("token_serial_number")
         self.cluster_mode = fields.get("cluster_mode", "loadbalance")
@@ -206,7 +202,7 @@ def build_token_config_row(fields, endpoints, envelope, project_id,
     obj.cluster_mode = fields.get("cluster_mode", "loadbalance")
     obj.token_serial_number = fields.get("token_serial_number")
     obj.token_label = fields.get("token_label")
-    obj.slot_id = str(fields["slot_id"])
+    obj.slot_id = str(fields["slot_id"]) if fields.get("slot_id") is not None else None
     obj.credentials = envelope
     obj.status = models.States.ACTIVE
     obj.deleted = False
@@ -257,21 +253,6 @@ def assert_no_existing_token_config(project_id):
         )
 
 
-def assert_slot_not_in_use(vendor_type, slot_id, project_id):
-    """Raise `SlotInUse` if another project already holds this vendor + slot.
-
-    No-op when `slot_id` is None (slot not used as the token identifier).
-    """
-    if slot_id is None:
-        return
-    tc_repo = repositories.get_project_token_config_repository()
-    existing = tc_repo.get_by_vendor_slot(vendor_type, slot_id)
-    if existing is not None and existing.project_id != project_id:
-        raise SlotInUse(
-            f"slot {slot_id!r} is already assigned to another project"
-        )
-
-
 def resolve_plugin_options(target_store):
     """Return `(library_path, hmac_key_type)` for `target_store`.
 
@@ -299,9 +280,6 @@ def create_token_config(project, fields, endpoints, pin_secret,
                         skip_hsm_checks=False):
     """End-to-end onboarding transaction."""
     assert_no_existing_token_config(project.id)
-    assert_slot_not_in_use(
-        fields["vendor_type"], fields.get("slot_id"), project.id,
-    )
 
     resolved_lib, resolved_hmac = resolve_plugin_options(target_store)
     if library_path is None:
