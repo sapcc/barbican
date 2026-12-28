@@ -227,6 +227,94 @@ class WhenPatchingTokenConfig(utils.BaseTestCase):
             )
 
 
+class WhenAssertingEndpointSlotConflict(utils.BaseTestCase):
+
+    def _row(self, project_id, endpoints, slot_id=None, deleted=False):
+        row = mock.Mock(
+            project_id=project_id,
+            endpoints=endpoints,
+            slot_id=slot_id,
+            deleted=deleted,
+        )
+        return row
+
+    def _patch_repo(self, rows):
+        repo = mock.Mock()
+        repo.get_all_active.return_value = rows
+        return mock.patch(
+            "barbican.common.token_config_service.repositories"
+            ".get_project_token_config_repository",
+            return_value=repo,
+        )
+
+    def test_no_rows_passes(self):
+        with self._patch_repo([]):
+            svc.assert_no_endpoint_slot_conflict(
+                [{"host": "h", "port": 3001, "order": 0}], "1",
+            )
+
+    def test_same_port_different_slot_passes(self):
+        other = self._row(
+            "other", [{"host": "h", "port": 3001, "order": 0}], slot_id="2",
+        )
+        with self._patch_repo([other]):
+            svc.assert_no_endpoint_slot_conflict(
+                [{"host": "h", "port": 3001, "order": 0}], "1",
+            )
+
+    def test_same_port_same_slot_conflicts(self):
+        other = self._row(
+            "other", [{"host": "h", "port": 3001, "order": 0}], slot_id="1",
+        )
+        with self._patch_repo([other]):
+            self.assertRaises(
+                svc.EndpointSlotConflict,
+                svc.assert_no_endpoint_slot_conflict,
+                [{"host": "h", "port": 3001, "order": 0}], "1",
+            )
+
+    def test_different_port_same_slot_passes(self):
+        other = self._row(
+            "other", [{"host": "h", "port": 4000, "order": 0}], slot_id="1",
+        )
+        with self._patch_repo([other]):
+            svc.assert_no_endpoint_slot_conflict(
+                [{"host": "h", "port": 3001, "order": 0}], "1",
+            )
+
+    def test_null_slot_treated_consistently(self):
+        other = self._row(
+            "other", [{"host": "h", "port": 3001, "order": 0}], slot_id=None,
+        )
+        with self._patch_repo([other]):
+            self.assertRaises(
+                svc.EndpointSlotConflict,
+                svc.assert_no_endpoint_slot_conflict,
+                [{"host": "h", "port": 3001, "order": 0}], None,
+            )
+
+    def test_own_project_row_ignored(self):
+        own = self._row(
+            "self", [{"host": "h", "port": 3001, "order": 0}], slot_id="1",
+        )
+        with self._patch_repo([own]):
+            svc.assert_no_endpoint_slot_conflict(
+                [{"host": "h", "port": 3001, "order": 0}], "1",
+                project_id="self",
+            )
+
+    def test_slot_id_coerced_to_string(self):
+        other = self._row(
+            "other", [{"host": "h", "port": 3001, "order": 0}], slot_id="1",
+        )
+        with self._patch_repo([other]):
+            self.assertRaises(
+                svc.EndpointSlotConflict,
+                svc.assert_no_endpoint_slot_conflict,
+                [{"host": "h", "port": 3001, "order": 0}], 1,
+            )
+
+
 class WhenRotatingPinSecret(utils.BaseTestCase):
 
     def setUp(self):
@@ -413,6 +501,7 @@ class WhenCreatingTokenConfig(utils.BaseTestCase):
 
         self.tc_repo = mock.Mock()
         self.tc_repo.get_by_project_id.return_value = None
+        self.tc_repo.get_all_active.return_value = []
         self.tc_repo.create_from.side_effect = lambda o: o
 
         self.pss_repo = mock.Mock()

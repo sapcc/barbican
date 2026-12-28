@@ -17,6 +17,7 @@
 Service layer for project token config onboarding.
 
 Workflow:
+  * Reject (endpoint port, slot_id) tuples already owned by another project
   * Decrypt a CU PIN secret via plugin resources
   * Run per-vendor argument validation (no live HSM probe)
   * Encrypt the PIN envelope with the TPM HSM config key
@@ -81,6 +82,16 @@ class ConfigKeyUnavailable(TokenConfigError):
 
 class AlreadyExists(TokenConfigError):
     """A ProjectTokenConfig already exists for this project."""
+
+
+class EndpointSlotConflict(TokenConfigError):
+    """Another project already owns the same (endpoint port, slot_id).
+
+    A backend partition/container on the HSM (Utimaco: container,
+    Thales: partition) is identified by the (port, slot_id) pair.
+    Two projects reusing the same pair would share the same backend
+    slot, which is never intended.
+    """
 
 
 class TokenConfigNotFound(TokenConfigError):
@@ -234,6 +245,37 @@ def _assert_no_existing_token_config(project_id):
             "a token config already exists for this project"
         )
 
+def _endpoint_ports(endpoints):
+    """Return the set of ports used by `endpoints`."""
+    return {ep["port"] for ep in endpoints}
+
+
+def _assert_no_endpoint_slot_conflict(endpoints, slot_id, project_id=None):
+    """Raise if another project already uses any (port, slot_id) pair.
+
+    A backend partition/container is identified by `(port, slot_id)`.
+    Projects may share a port (same HSM endpoint) as long as the slot
+    differs. `project_id`, when supplied, is excluded from the check so
+    a project's own existing row never blocks an update.
+    """
+    incoming_ports = _endpoint_ports(endpoints)
+    normalized_slot = str(slot_id) if slot_id is not None else None
+
+    tc_repo = repositories.get_project_token_config_repository()
+    for row in tc_repo.get_all_active():
+        if project_id is not None and row.project_id == project_id:
+            continue
+        if (row.slot_id or None) != normalized_slot:
+            continue
+        existing_ports = _endpoint_ports(row.endpoints or [])
+        clashes = incoming_ports & existing_ports
+        if clashes:
+            raise EndpointSlotConflict(
+                "endpoint port(s) {ports} with slot_id={slot!r} are "
+                "already in use by another project".format(
+                    ports=sorted(clashes), slot=normalized_slot,
+                )
+            )
 
 def _resolve_endpoints(vendor_type, raw_endpoints):
     try:
@@ -247,6 +289,9 @@ def _resolve_endpoints(vendor_type, raw_endpoints):
 def create_token_config(project, data, external_project_id):
     """End-to-end onboarding transaction."""
     _assert_no_existing_token_config(project.id)
+    _assert_no_endpoint_slot_conflict(
+        endpoints, fields.get("slot_id"), project_id=project.id,
+    )
 
     endpoints = _resolve_endpoints(
         data["vendor_type"], data["endpoints"],

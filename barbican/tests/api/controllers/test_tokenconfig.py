@@ -97,6 +97,9 @@ class WhenAbortingServiceError(utils.BaseTestCase):
     def test_already_exists_409(self):
         self._assert_abort(409, svc.AlreadyExists("x"))
 
+    def test_slot_in_use_409(self):
+        self._assert_abort(409, svc.EndpointSlotConflict("slot 0 in use"))
+
     def test_token_config_not_found_404(self):
         self._assert_abort(404, svc.TokenConfigNotFound("x"))
 

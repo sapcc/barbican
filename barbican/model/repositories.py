@@ -2627,6 +2627,15 @@ class ProjectTokenConfigRepo(BaseRepo):
 
         return entity
 
+    def get_all_active(self, session=None):
+        """Return all non-deleted ProjectTokenConfig rows."""
+        session = self.get_session(session)
+        return (
+            session.query(models.ProjectTokenConfig)
+            .filter_by(deleted=False)
+            .all()
+        )
+
     def _build_get_project_entities_query(self, project_id, session):
         """Builds query for getting project token config for a project.
 

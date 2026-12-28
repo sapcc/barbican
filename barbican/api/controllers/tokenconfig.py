@@ -57,6 +57,10 @@ def _abort_service_error(exc):
     """Translate a service-layer error into an HTTP abort."""
     if isinstance(exc, svc.AlreadyExists):
         LOG.warning("Token config creation rejected (already exists): %s", exc)
+        pecan.abort(409, u._("A token config already exists for this project"))
+    elif isinstance(exc, svc.EndpointSlotConflict):
+        LOG.warning("Token config creation rejected (slot conflict): %s", exc)
+        pecan.abort(409, str(exc))
         pecan.abort(409, u._("A token config already exists"))
     elif isinstance(exc, svc.TokenConfigNotFound):
         pecan.abort(404, u._("No token config found"))
