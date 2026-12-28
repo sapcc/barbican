@@ -227,6 +227,63 @@ class WhenPatchingTokenConfig(utils.BaseTestCase):
             )
 
 
+class WhenRotatingPinSecret(utils.BaseTestCase):
+
+    def setUp(self):
+        super().setUp()
+        self.old_secret = mock.Mock(
+            name="pin-name",
+            secret_type="opaque",
+            algorithm="aes",
+            bit_length=256,
+            mode="cbc",
+            creator_id="user-123",
+            expiration=None,
+        )
+        # Mock.name is reserved; set explicitly.
+        self.old_secret.name = "pin-name"
+        self.project = mock.Mock(id="proj-id")
+
+    def test_preserves_fields_from_old_secret(self):
+        stored = mock.Mock(id="new-id")
+        with mock.patch(
+            "barbican.common.token_config_service.plugin_res.store_secret",
+            return_value=(stored, None),
+        ) as store, mock.patch(
+            "barbican.common.token_config_service.plugin_res.delete_secret",
+        ) as delete:
+            result = svc.rotate_pin_secret(
+                self.old_secret, "pw", "ext-proj", self.project,
+            )
+
+        self.assertIs(stored, result)
+        delete.assert_called_once_with(self.old_secret, "ext-proj")
+        template = store.call_args.kwargs["secret_model"]
+        self.assertEqual("pin-name", template.name)
+        self.assertEqual("opaque", template.secret_type)
+        self.assertEqual("aes", template.algorithm)
+        self.assertEqual(256, template.bit_length)
+        self.assertEqual("cbc", template.mode)
+        self.assertEqual("user-123", template.creator_id)
+        self.assertIsNone(template.expiration)
+
+    def test_preserves_expiration_when_set(self):
+        import datetime
+        exp = datetime.datetime(2030, 1, 2, 3, 4, 5)
+        self.old_secret.expiration = exp
+        with mock.patch(
+            "barbican.common.token_config_service.plugin_res.store_secret",
+            return_value=(mock.Mock(), None),
+        ) as store, mock.patch(
+            "barbican.common.token_config_service.plugin_res.delete_secret",
+        ):
+            svc.rotate_pin_secret(
+                self.old_secret, "pw", "ext-proj", self.project,
+            )
+        template = store.call_args.kwargs["secret_model"]
+        self.assertEqual(exp, template.expiration)
+
+
 class WhenResolvingTargetStore(utils.BaseTestCase):
 
     def test_wraps_resolver_error(self):
