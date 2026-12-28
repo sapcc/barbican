@@ -2548,10 +2548,10 @@ class ProjectTokenConfigRepo(BaseRepo):
         session = self.get_session(session)
         start = time.time()  # DEBUG
 
-        # Enforce one token config per project.
+        # Enforce one active token config per project.
         existing = (
             session.query(models.ProjectTokenConfig)
-            .filter_by(project_id=entity.project_id)
+            .filter_by(project_id=entity.project_id, deleted=False)
             .first()
         )
         if existing is not None and existing.id != entity.id:
@@ -2599,7 +2599,7 @@ class ProjectTokenConfigRepo(BaseRepo):
 
         # First try to find by internal project ID
         query = session.query(models.ProjectTokenConfig)
-        query = query.filter_by(project_id=project_id)
+        query = query.filter_by(project_id=project_id, deleted=False)
 
         try:
             entity = query.one()
@@ -2614,7 +2614,9 @@ class ProjectTokenConfigRepo(BaseRepo):
                 # Then try to find the project token
                 # config with the internal project ID
                 query = session.query(models.ProjectTokenConfig)
-                query = query.filter_by(project_id=project.id)
+                query = query.filter_by(
+                    project_id=project.id, deleted=False,
+                )
                 entity = query.one()
             except sa_orm.exc.NoResultFound:
                 LOG.info(

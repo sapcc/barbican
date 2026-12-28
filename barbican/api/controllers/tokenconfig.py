@@ -60,8 +60,10 @@ def _abort_service_error(exc):
         pecan.abort(409, u._("A token config already exists for this project"))
     elif isinstance(exc, svc.EndpointSlotConflict):
         LOG.warning("Token config creation rejected (slot conflict): %s", exc)
-        pecan.abort(409, str(exc))
-        pecan.abort(409, u._("A token config already exists"))
+        pecan.abort(
+            409,
+            u._("Requested HSM endpoint is already in use"),
+        )
     elif isinstance(exc, svc.TokenConfigNotFound):
         pecan.abort(404, u._("No token config found"))
     elif isinstance(exc, svc.InvalidRequest):

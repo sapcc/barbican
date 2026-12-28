@@ -272,7 +272,7 @@ def _assert_no_endpoint_slot_conflict(endpoints, slot_id, project_id=None):
         if clashes:
             raise EndpointSlotConflict(
                 "endpoint port(s) {ports} with slot_id={slot!r} are "
-                "already in use by another project".format(
+                "already in use".format(
                     ports=sorted(clashes), slot=normalized_slot,
                 )
             )
