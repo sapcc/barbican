@@ -1742,16 +1742,10 @@ class ProjectSecretStore(BASE, ModelBase):
         }
 
 
-class ProjectTokenConfig(BASE, ModelBase):
+class ProjectTokenConfig(BASE, SoftDeleteMixIn, ModelBase):
     """Per-project HSM token configuration."""
 
     __tablename__ = "project_token_configs"
-
-    __table_args__ = (
-        sa.UniqueConstraint(
-            "project_id", name="_project_token_config_project_uc"
-        ),
-    )
 
     _VENDOR_TYPES = frozenset({"utimaco", "thales"})
     _CLUSTER_MODES = frozenset({"loadbalance", "failover"})
