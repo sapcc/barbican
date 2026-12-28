@@ -133,3 +133,87 @@ class WhenAbortingServiceError(utils.BaseTestCase):
         self.assertRaises(
             Weird, tokenconfig._abort_service_error, Weird("x"),
         )
+
+
+class WhenDeleting(utils.BaseTestCase):
+
+    def _unwrap(self, ctrl):
+        """Peel decorators off `on_delete` to reach the raw method.
+
+        `enforce_rbac` and `handle_exceptions` use plain closures (no
+        `functools.wraps`), so `__wrapped__` is unavailable. Walk the
+        closure cells to retrieve the inner function.
+        """
+        fn = ctrl.on_delete
+        while hasattr(fn, "__closure__") and fn.__closure__:
+            inner = None
+            for cell in fn.__closure__:
+                val = cell.cell_contents
+                if callable(val) and getattr(val, "__name__", "") in (
+                    "handler", "enforcer", "on_delete",
+                ):
+                    inner = val
+                    break
+            if inner is None or inner is fn:
+                break
+            fn = inner
+        return fn
+
+    def _patch_env(self, tc=None, delete_side_effect=None):
+        project = mock.Mock(id="proj-id", external_id="ext-proj")
+        tc_repo = mock.Mock()
+        tc_repo.get_by_project_id.return_value = tc
+
+        patches = [
+            mock.patch(
+                "barbican.api.controllers.tokenconfig.res"
+                ".get_or_create_project",
+                return_value=project,
+            ),
+            mock.patch(
+                "barbican.api.controllers.tokenconfig.repositories"
+                ".get_project_token_config_repository",
+                return_value=tc_repo,
+            ),
+            mock.patch(
+                "barbican.api.controllers.tokenconfig.svc.delete_token_config",
+                side_effect=delete_side_effect,
+            ),
+            mock.patch(
+                "barbican.api.controllers.tokenconfig.pecan.response",
+            ),
+            mock.patch(
+                "barbican.api.controllers.tokenconfig.pecan.abort",
+                side_effect=exc.HTTPError("abort"),
+            ),
+        ]
+        mocks = [p.start() for p in patches]
+        self.addCleanup(lambda: [p.stop() for p in patches])
+        return project, tc_repo, mocks[2], mocks[3], mocks[4]
+
+    def test_happy_path_sets_204(self):
+        tc = _tc()
+        _, _, delete_fn, response, _ = self._patch_env(tc=tc)
+        ctrl = tokenconfig.TokenConfigController()
+        raw = self._unwrap(ctrl)
+        result = raw(ctrl, "ext-proj")
+        self.assertIsNone(result)
+        self.assertEqual(204, response.status)
+        delete_fn.assert_called_once()
+
+    def test_missing_aborts_404(self):
+        _, _, _, _, abort = self._patch_env(tc=None)
+        ctrl = tokenconfig.TokenConfigController()
+        raw = self._unwrap(ctrl)
+        self.assertRaises(exc.HTTPError, raw, ctrl, "ext-proj")
+        self.assertEqual(404, abort.call_args.args[0])
+
+    def test_service_error_maps_to_abort(self):
+        tc = _tc()
+        _, _, _, _, abort = self._patch_env(
+            tc=tc, delete_side_effect=svc.InvalidRequest("boom"),
+        )
+        ctrl = tokenconfig.TokenConfigController()
+        raw = self._unwrap(ctrl)
+        self.assertRaises(exc.HTTPError, raw, ctrl, "ext-proj")
+        self.assertEqual(400, abort.call_args.args[0])

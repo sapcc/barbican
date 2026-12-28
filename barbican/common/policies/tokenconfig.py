@@ -34,6 +34,12 @@ deprecated_patch = policy.DeprecatedRule(
     deprecated_reason=base.LEGACY_POLICY_DEPRECATION,
     deprecated_since=versionutils.deprecated.WALLABY,
 )
+deprecated_delete = policy.DeprecatedRule(
+    name='token_config:delete',
+    check_str='rule:admin',
+    deprecated_reason=base.LEGACY_POLICY_DEPRECATION,
+    deprecated_since=versionutils.deprecated.WALLABY,
+)
 
 
 rules = [
@@ -66,6 +72,16 @@ rules = [
             {'path': '/v1/token-config', 'method': 'PATCH'},
         ],
         deprecated_rule=deprecated_patch,
+    ),
+    policy.DocumentedRuleDefault(
+        name='token_config:delete',
+        check_str='True:%(enforce_new_defaults)s and role:admin',
+        scope_types=['project'],
+        description='Soft-delete the project token config.',
+        operations=[
+            {'path': '/v1/token-config', 'method': 'DELETE'},
+        ],
+        deprecated_rule=deprecated_delete,
     ),
 ]
 
