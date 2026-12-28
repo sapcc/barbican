@@ -153,7 +153,7 @@ class WhenTestingHSMEndpointMap(test_utils.BaseTestCase):
     def test_load_rejects_malformed_json(self):
         self._set_entries(["not-json"])
         self.assertRaises(
-            hsm_endpoint_map.HSMEndpointMapError,
+            hsm_endpoint_map.HSMEndpointMapConfigError,
             hsm_endpoint_map.resolve, "utimaco",
             [{"availability_zone": "eu-de-1a", "port": 4009}],
         )
@@ -161,7 +161,7 @@ class WhenTestingHSMEndpointMap(test_utils.BaseTestCase):
     def test_load_rejects_missing_keys(self):
         self._set_entries([json.dumps({"vendor": "utimaco"})])
         self.assertRaises(
-            hsm_endpoint_map.HSMEndpointMapError,
+            hsm_endpoint_map.HSMEndpointMapConfigError,
             hsm_endpoint_map.resolve, "utimaco",
             [{"availability_zone": "eu-de-1a", "port": 4009}],
         )
@@ -176,7 +176,7 @@ class WhenTestingHSMEndpointMap(test_utils.BaseTestCase):
             }),
         ])
         self.assertRaises(
-            hsm_endpoint_map.HSMEndpointMapError,
+            hsm_endpoint_map.HSMEndpointMapConfigError,
             hsm_endpoint_map.resolve, "utimaco",
             [{"availability_zone": "eu-de-1a", "port": 4009}],
         )
@@ -184,7 +184,7 @@ class WhenTestingHSMEndpointMap(test_utils.BaseTestCase):
     def test_load_rejects_invalid_host(self):
         self._set_entries([_entry(host="")])
         self.assertRaises(
-            hsm_endpoint_map.HSMEndpointMapError,
+            hsm_endpoint_map.HSMEndpointMapConfigError,
             hsm_endpoint_map.resolve, "utimaco",
             [{"availability_zone": "eu-de-1a", "port": 4009}],
         )
@@ -195,6 +195,6 @@ class WhenTestingHSMEndpointMap(test_utils.BaseTestCase):
             _entry(host="10.0.0.2"),
         ])
         self.assertRaises(
-            hsm_endpoint_map.HSMEndpointMapError,
+            hsm_endpoint_map.HSMEndpointMapConfigError,
             hsm_endpoint_map.resolve, "utimaco", ["eu-de-1a"],
         )

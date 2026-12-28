@@ -20,8 +20,6 @@ from barbican.common import token_config_service as svc
 from barbican.tests import utils
 
 
-
-
 class WhenPatchingTokenConfigPin(utils.BaseTestCase):
 
     def setUp(self):

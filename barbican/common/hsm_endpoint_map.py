@@ -16,11 +16,10 @@
 import json
 import threading
 
-from oslo_config import cfg
-
+from barbican.common import config
 from barbican.common import utils
 
-CONF = cfg.CONF
+CONF = config.CONF
 LOG = utils.getLogger(__name__)
 
 _REQUIRED_ENTRY_KEYS = frozenset({
@@ -32,36 +31,40 @@ _map_lock = threading.Lock()
 
 
 class HSMEndpointMapError(Exception):
-    """Configuration or lookup error for the HSM endpoint map."""
+    """Tenant-facing lookup/validation error for the HSM endpoint map."""
+
+
+class HSMEndpointMapConfigError(Exception):
+    """Operator-facing configuration error for the HSM endpoint map."""
 
 
 def _parse_entry(raw, index):
     try:
         data = json.loads(raw)
     except (TypeError, ValueError) as exc:
-        raise HSMEndpointMapError(
+        raise HSMEndpointMapConfigError(
             f"[hsm_endpoint_map] entry #{index} is not valid JSON: {exc}"
         )
     if not isinstance(data, dict):
-        raise HSMEndpointMapError(
+        raise HSMEndpointMapConfigError(
             f"[hsm_endpoint_map] entry #{index} must be a JSON object"
         )
     missing = _REQUIRED_ENTRY_KEYS - data.keys()
     if missing:
-        raise HSMEndpointMapError(
+        raise HSMEndpointMapConfigError(
             f"[hsm_endpoint_map] entry #{index} missing keys: "
             f"{sorted(missing)}"
         )
     extra = data.keys() - _REQUIRED_ENTRY_KEYS
     if extra:
-        raise HSMEndpointMapError(
+        raise HSMEndpointMapConfigError(
             f"[hsm_endpoint_map] entry #{index} has unknown keys: "
             f"{sorted(extra)}"
         )
 
     host = data["host"]
     if not isinstance(host, str) or not host.strip():
-        raise HSMEndpointMapError(
+        raise HSMEndpointMapConfigError(
             f"[hsm_endpoint_map] entry #{index} has invalid host"
         )
 
@@ -83,7 +86,7 @@ def _load_map():
         parsed = _parse_entry(raw, i)
         key = (parsed["vendor"], parsed["availability_zone"])
         if key in result:
-            raise HSMEndpointMapError(
+            raise HSMEndpointMapConfigError(
                 f"[hsm_endpoint_map] duplicate entry for vendor="
                 f"{key[0]!r}, availability_zone={key[1]!r}"
             )

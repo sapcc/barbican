@@ -88,13 +88,17 @@ class _VendorArgs(object):
         self.hmac_key_type = hmac_key_type
 
 
-def resolve_target_store(vendor_type):
-    """Return the unique active SecretStore row for `vendor_type`."""
+def _require_supported_vendor(vendor_type):
     if vendor_type not in _SUPPORTED_VENDORS:
         raise InvalidRequest(
             f"unsupported vendor_type {vendor_type!r}; "
             f"expected one of {sorted(_SUPPORTED_VENDORS)}"
         )
+
+
+def resolve_target_store(vendor_type):
+    """Return the unique active SecretStore row for `vendor_type`."""
+    _require_supported_vendor(vendor_type)
     try:
         return secret_store_resolver.resolve_secret_store_for_vendor(
             vendor_type,
@@ -152,11 +156,7 @@ def run_vendor_validation(fields, endpoints, pin,
     authenticated PKCS#11 session and confirms MKEK + HMAC exist).
     """
     vendor_type = fields["vendor_type"]
-    if vendor_type not in _SUPPORTED_VENDORS:
-        raise InvalidRequest(
-            f"unsupported vendor_type {vendor_type!r}; "
-            f"expected one of {sorted(_SUPPORTED_VENDORS)}"
-        )
+    _require_supported_vendor(vendor_type)
     validator = vendor_pkg.VALIDATORS[vendor_type]
 
     args = _VendorArgs(fields, pin, hmac_key_type=hmac_key_type)
@@ -202,7 +202,9 @@ def build_token_config_row(fields, endpoints, envelope, project_id,
     obj.cluster_mode = fields.get("cluster_mode", "loadbalance")
     obj.token_serial_number = fields.get("token_serial_number")
     obj.token_label = fields.get("token_label")
-    obj.slot_id = str(fields["slot_id"]) if fields.get("slot_id") is not None else None
+    obj.slot_id = (
+        str(fields["slot_id"]) if fields.get("slot_id") is not None else None
+    )
     obj.credentials = envelope
     obj.status = models.States.ACTIVE
     obj.deleted = False
@@ -294,11 +296,7 @@ def create_token_config(project, fields, endpoints, pin_secret,
         )
     else:
         vendor_type = fields["vendor_type"]
-        if vendor_type not in _SUPPORTED_VENDORS:
-            raise InvalidRequest(
-                f"unsupported vendor_type {vendor_type!r}; "
-                f"expected one of {sorted(_SUPPORTED_VENDORS)}"
-            )
+        _require_supported_vendor(vendor_type)
         validator = vendor_pkg.VALIDATORS[vendor_type]
 
     envelope = encrypt_pin_envelope(pin_plaintext)
@@ -333,19 +331,6 @@ def create_token_config(project, fields, endpoints, pin_secret,
         row.id, external_project_id, target_store.name,
     )
     return row, new_pin_secret
-
-
-def patch_pin_envelope(tc, pin_plaintext):
-    """Re-encrypt the PIN envelope on an existing `ProjectTokenConfig`."""
-    envelope = encrypt_pin_envelope(pin_plaintext)
-    try:
-        tc.credentials = envelope
-        tc.updated_at = timeutils.utcnow()
-        repositories.commit()
-    except Exception:
-        repositories.rollback()
-        raise
-    return tc
 
 
 def patch_token_config_pin(tc, pin_secret, pin_plaintext,

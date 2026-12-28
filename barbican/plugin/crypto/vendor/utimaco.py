@@ -15,6 +15,7 @@
 
 import os
 import tempfile
+import threading
 
 from barbican.common import utils
 from barbican.plugin.crypto.vendor import base
@@ -23,6 +24,8 @@ LOG = utils.getLogger(__name__)
 
 _DEFAULT_PKCS11_LIBRARY_PATH = "/utimaco/lib/libcs_pkcs11_R3.so"
 _FAILOVER_INTERVAL = 5
+_CS_PKCS11_R3_CFG = "CS_PKCS11_R3_CFG"
+_VALIDATE_KEYS_LOCK = threading.Lock()
 
 
 def render_utimaco_cfg(
@@ -101,42 +104,49 @@ class UtimacoValidator(base.VendorValidator):
         tmp = tempfile.NamedTemporaryFile(
             mode="w", suffix=".cfg", delete=False, prefix="hsm_"
         )
-        try:
-            tmp.write(cfg_content)
-            tmp.close()
-            os.environ["CS_PKCS11_R3_CFG"] = tmp.name
-            p11 = pkcs11.PKCS11(
-                library_path=lib,
-                login_passphrase=args.pin,
-                slot_id=slot_id,
-                token_serial_number=None,
-                token_labels=None,
-                encryption_mechanism="CKM_AES_CBC",
-                hmac_mechanism="CKM_SHA256_HMAC",
-                key_wrap_mechanism="CKM_AES_CBC_PAD",
-            )
-            session = p11.get_session()
+        prev_cfg = os.environ.get(_CS_PKCS11_R3_CFG)
+        had_cfg = _CS_PKCS11_R3_CFG in os.environ
+        with _VALIDATE_KEYS_LOCK:
             try:
-                hmac_key_type = (
-                    getattr(args, "hmac_key_type", None) or "CKK_AES"
+                tmp.write(cfg_content)
+                tmp.close()
+                os.environ[_CS_PKCS11_R3_CFG] = tmp.name
+                p11 = pkcs11.PKCS11(
+                    library_path=lib,
+                    login_passphrase=args.pin,
+                    slot_id=slot_id,
+                    token_serial_number=None,
+                    token_labels=None,
+                    encryption_mechanism="CKM_AES_CBC",
+                    hmac_mechanism="CKM_SHA256_HMAC",
+                    key_wrap_mechanism="CKM_AES_CBC_PAD",
                 )
-                for label, kind, key_type in [
-                    (args.mkek_label, "MKEK", "CKK_AES"),
-                    (args.hmac_label, "HMAC", hmac_key_type),
-                ]:
-                    handle = p11.get_key_handle(key_type, label, session)
-                    if handle is None:
-                        raise RuntimeError(
-                            f"{kind} key '{label}' not found on HSM"
-                        )
-                    LOG.info(
-                        "%s key '%s' found on HSM (handle=%s)",
-                        kind, label, handle,
+                session = p11.get_session()
+                try:
+                    hmac_key_type = (
+                        getattr(args, "hmac_key_type", None) or "CKK_AES"
                     )
+                    for label, kind, key_type in [
+                        (args.mkek_label, "MKEK", "CKK_AES"),
+                        (args.hmac_label, "HMAC", hmac_key_type),
+                    ]:
+                        handle = p11.get_key_handle(key_type, label, session)
+                        if handle is None:
+                            raise RuntimeError(
+                                f"{kind} key '{label}' not found on HSM"
+                            )
+                        LOG.info(
+                            "%s key '%s' found on HSM (handle=%s)",
+                            kind, label, handle,
+                        )
+                finally:
+                    p11.return_session(session)
             finally:
-                p11.return_session(session)
-        finally:
-            try:
-                os.unlink(tmp.name)
-            except OSError:
-                pass
+                if had_cfg:
+                    os.environ[_CS_PKCS11_R3_CFG] = prev_cfg
+                else:
+                    os.environ.pop(_CS_PKCS11_R3_CFG, None)
+                try:
+                    os.unlink(tmp.name)
+                except OSError:
+                    pass

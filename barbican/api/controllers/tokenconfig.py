@@ -37,6 +37,9 @@ def _build_endpoints(body):
         return hsm_endpoint_map.resolve(
             body["vendor_type"], body["endpoints"],
         )
+    except hsm_endpoint_map.HSMEndpointMapConfigError as exc:
+        LOG.error("HSM endpoint map misconfigured: %s", exc)
+        pecan.abort(500, u._("HSM endpoint map is misconfigured"))
     except hsm_endpoint_map.HSMEndpointMapError as exc:
         pecan.abort(400, str(exc))
         return  # unreachable in production; prevents None-return in tests
@@ -55,7 +58,7 @@ def _serialize(tc, project, store, pin_secret_ref=None):
         "endpoints": tenant_endpoints,
         "mkek_label": tc.mkek_label,
         "hmac_label": tc.hmac_label,
-        "slot_id": tc.slot_id,
+        "slot_id": int(tc.slot_id) if tc.slot_id is not None else None,
         "token_label": tc.token_label,
         "token_serial_number": tc.token_serial_number,
     }
@@ -75,7 +78,7 @@ def _abort_service_error(exc):
         pecan.abort(400, str(exc))
     elif isinstance(exc, svc.HSMValidationFailed):
         LOG.warning("HSM validation failed: %s", exc)
-        pecan.abort(422, u._("HSM validation failed: %s") % exc)
+        pecan.abort(422, u._("HSM validation failed"))
     elif isinstance(exc, svc.ConfigKeyUnavailable):
         LOG.error("HSM config key unavailable: %s", exc)
         pecan.abort(500, u._("HSM config key is unavailable"))

@@ -62,6 +62,16 @@ class WhenSerializing(utils.BaseTestCase):
         self.assertNotIn("pin_secret_ref", body)
         self.assertNotIn("secret_store_id", body)
 
+    def test_slot_id_serialized_as_int(self):
+        project = mock.Mock(external_id="ext-proj")
+        body = tokenconfig._serialize(_tc(slot_id="0"), project, None)
+        self.assertEqual(0, body["slot_id"])
+
+    def test_slot_id_none_preserved(self):
+        project = mock.Mock(external_id="ext-proj")
+        body = tokenconfig._serialize(_tc(slot_id=None), project, None)
+        self.assertIsNone(body["slot_id"])
+
 
 class WhenAbortingServiceError(utils.BaseTestCase):
 
@@ -78,9 +88,6 @@ class WhenAbortingServiceError(utils.BaseTestCase):
 
     def test_already_exists_409(self):
         self._assert_abort(409, svc.AlreadyExists("x"))
-
-    def test_slot_in_use_409(self):
-        self._assert_abort(409, svc.SlotInUse("slot 0 in use"))
 
     def test_invalid_request_400(self):
         self._assert_abort(400, svc.InvalidRequest("x"))
