@@ -12,4 +12,5 @@ Contents
    quotas
    consumers
    orders
+   token_config
 
