@@ -142,3 +142,16 @@ class TokenConfigController(controllers.ACLMixin):
             _abort_service_error(exc)
 
         return _serialize(tc, project, store, data.get("pin_secret_ref"))
+
+    @index.when(method="DELETE", template="json")
+    @controllers.handle_exceptions(u._("TokenConfig deletion"))
+    @controllers.enforce_rbac("token_config:delete")
+    def on_delete(self, external_project_id, **kwargs):
+        project = res.get_or_create_project(external_project_id)
+
+        try:
+            svc.delete_token_config(project, external_project_id)
+        except svc.TokenConfigError as exc:
+            _abort_service_error(exc)
+
+        pecan.response.status = 204

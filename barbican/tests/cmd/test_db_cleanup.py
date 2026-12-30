@@ -359,6 +359,7 @@ class WhenTestingDBCleanUpCommand(utils.RepositoryTestCase):
 
         # Once the token config is gone, the project is reapable.
         hsm_config.delete()
+        clean.cleanup_all()
         clean.cleanup_unassociated_projects()
         self.assertFalse(_entry_exists(hsm_project))
 
