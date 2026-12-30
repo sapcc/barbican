@@ -13,7 +13,6 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
-import os
 import tempfile
 
 from barbican.common import utils
@@ -21,7 +20,6 @@ from barbican.plugin.crypto.vendor import base
 
 LOG = utils.getLogger(__name__)
 
-_DEFAULT_PKCS11_LIBRARY_PATH = "/opt/hsm/lib/pkcs11.so"
 _FAILOVER_INTERVAL = 5
 
 
@@ -64,13 +62,10 @@ def render_utimaco_cfg(
 
 
 class UtimacoValidator(base.VendorValidator):
-    """Utimaco: serial-only slot resolution + cfg rewrite before PKCS#11."""
 
     def validate_args(self, args):
         # token_serial_number / token_label are not used for Utimaco slot
-        # resolution. slot_id selects the HSM slot via SlotCount in the
-        # rendered cfg (slots 0..slot_id are exposed, 1:1 with HSM slots);
-        # None is treated as 0.
+        # resolution.
         slot = getattr(args, "slot_id", None)
         if slot is None:
             return
@@ -80,60 +75,3 @@ class UtimacoValidator(base.VendorValidator):
             raise ValueError(f"--slot-id must be an integer, got {slot!r}")
         if slot < 0:
             raise ValueError(f"--slot-id must be non-negative, got {slot}")
-
-    def validate_keys(self, endpoints, args, library_path=None):
-        # Lazy import: pkcs11 pulls in the vendor library at import time
-        # on some hosts, which the unit tests should not require.
-        from barbican.plugin.crypto import pkcs11
-
-        lib = library_path or _DEFAULT_PKCS11_LIBRARY_PATH
-        fallback_interval = (
-            _FAILOVER_INTERVAL
-            if getattr(args, "cluster_mode", "loadbalance") == "failover"
-            else 0
-        )
-        slot_id = int(getattr(args, "slot_id", None) or 0)
-        cfg_content = render_utimaco_cfg(
-            endpoints,
-            fallback_interval=fallback_interval,
-            slot_id=slot_id,
-        )
-        tmp = tempfile.NamedTemporaryFile(
-            mode="w", suffix=".cfg", delete=False, prefix="hsm_"
-        )
-        try:
-            tmp.write(cfg_content)
-            tmp.close()
-            os.environ["CS_PKCS11_R3_CFG"] = tmp.name
-            p11 = pkcs11.PKCS11(
-                library_path=lib,
-                login_passphrase=args.password,
-                slot_id=slot_id,
-                token_serial_number=None,
-                token_labels=None,
-                encryption_mechanism="CKM_AES_CBC",
-                hmac_mechanism="CKM_SHA256_HMAC",
-                key_wrap_mechanism="CKM_AES_CBC_PAD",
-            )
-            session = p11.get_session()
-            try:
-                for label, kind in [
-                    (args.mkek_label, "MKEK"),
-                    (args.hmac_label, "HMAC"),
-                ]:
-                    handle = p11.get_key_handle("CKK_AES", label, session)
-                    if handle is None:
-                        raise RuntimeError(
-                            f"{kind} key '{label}' not found on HSM"
-                        )
-                    LOG.info(
-                        "%s key '%s' found on HSM (handle=%s)",
-                        kind, label, handle,
-                    )
-            finally:
-                p11.return_session(session)
-        finally:
-            try:
-                os.unlink(tmp.name)
-            except OSError:
-                pass

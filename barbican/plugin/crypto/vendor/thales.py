@@ -18,11 +18,8 @@ from barbican.plugin.crypto.vendor import base
 
 LOG = utils.getLogger(__name__)
 
-_DEFAULT_PKCS11_LIBRARY_PATH = "/opt/hsm/lib/pkcs11.so"
-
 
 class ThalesValidator(base.VendorValidator):
-    """Thales: direct PKCS#11 lookup; driver picks slot/label/serial."""
 
     def validate_args(self, args):
         if not any([
@@ -31,42 +28,6 @@ class ThalesValidator(base.VendorValidator):
             getattr(args, "token_label", None),
         ]):
             raise ValueError(
-                "Thales onboarding requires at least one of "
+                "Thales onboarding requires at least one "
                 "--token-serial-number, --slot-id, or --token-label"
             )
-
-    def validate_keys(self, endpoints, args, library_path=None):
-        from barbican.plugin.crypto import pkcs11
-
-        lib = library_path or _DEFAULT_PKCS11_LIBRARY_PATH
-        slot_id = args.slot_id
-        if slot_id is not None:
-            slot_id = int(slot_id)
-        token_labels = [args.token_label] if args.token_label else None
-        p11 = pkcs11.PKCS11(
-            library_path=lib,
-            login_passphrase=args.password,
-            token_serial_number=getattr(args, "token_serial_number", None),
-            token_labels=token_labels,
-            slot_id=slot_id,
-            encryption_mechanism="CKM_AES_CBC",
-            hmac_mechanism="CKM_SHA256_HMAC",
-            key_wrap_mechanism="CKM_AES_CBC_PAD",
-        )
-        session = p11.get_session()
-        try:
-            for label, kind in [
-                (args.mkek_label, "MKEK"),
-                (args.hmac_label, "HMAC"),
-            ]:
-                handle = p11.get_key_handle("CKK_AES", label, session)
-                if handle is None:
-                    raise RuntimeError(
-                        f"{kind} key '{label}' not found on HSM"
-                    )
-                LOG.info(
-                    "%s key '%s' found on HSM (handle=%s)",
-                    kind, label, handle,
-                )
-        finally:
-            p11.return_session(session)

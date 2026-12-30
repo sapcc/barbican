@@ -19,6 +19,7 @@ from barbican.api.controllers import orders
 from barbican.api.controllers import quotas
 from barbican.api.controllers import secrets
 from barbican.api.controllers import secretstores
+from barbican.api.controllers import tokenconfig
 from barbican.api.controllers import transportkeys
 from barbican.common import utils
 from barbican import i18n as u
@@ -145,6 +146,8 @@ class V1Controller(BaseVersionController):
         self.quotas = quotas.QuotasController()
         setattr(self, 'project-quotas', quotas.ProjectsQuotasController())
         setattr(self, 'secret-stores', secretstores.SecretStoresController())
+        setattr(self, 'token-config',
+                tokenconfig.TokenConfigController())
 
     @pecan.expose(generic=True)
     def index(self):

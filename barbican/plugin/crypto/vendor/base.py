@@ -23,10 +23,6 @@ class VendorValidator(abc.ABC):
     def validate_args(self, args):
         """Reject missing/invalid vendor-specific fields on the CLI args."""
 
-    @abc.abstractmethod
-    def validate_keys(self, endpoints, args, library_path=None):
-        """Confirm MKEK/HMAC keys exist on the HSM reachable via endpoints."""
-
     def build_metadata(self, args, endpoints):
         """Return the dict to persist in `vendor_metadata`, or None."""
         return None
