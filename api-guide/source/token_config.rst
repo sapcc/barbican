@@ -35,15 +35,19 @@ requested vendor. Responds with ``409`` if a token config already exists for
 the project or if the requested endpoint/slot pair is already in use by
 another project.
 
-Rotate PIN
-##########
+Update Token Config
+###################
 
 .. code-block:: bash
 
     PATCH /v1/token-config
 
-Rotates the CU PIN on the existing token config. The new PIN is validated
-against the HSM before being persisted.
+Applies a partial update to the project's token config. Any subset of
+``endpoints``, ``mkek_label``, ``hmac_label``, ``slot_id``, ``token_label``,
+``token_serial_number``, ``cluster_mode``, or ``pin_secret_ref`` may be
+supplied. Responds with ``404`` when no token config exists, or ``409``
+when a change to ``endpoints`` or ``slot_id`` collides with another
+project's endpoint/slot pair.
 
 Delete Token Config
 ###################
