@@ -71,7 +71,7 @@ class WhenSerializing(utils.BaseTestCase):
     def test_slot_id_serialized_as_int(self):
         project = mock.Mock(external_id="ext-proj")
         store = mock.Mock(id="store-id")
-        body = tokenconfig._serialize(_tc(slot_id="0"), project, store)
+        body = tokenconfig._serialize(_tc(slot_id=0), project, store)
         self.assertEqual(0, body["slot_id"])
 
     def test_slot_id_none_preserved(self):

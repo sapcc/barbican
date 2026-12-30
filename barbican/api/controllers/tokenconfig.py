@@ -43,7 +43,7 @@ def _serialize(tc, project, store, pin_secret_ref=None):
         "endpoints": tenant_endpoints,
         "mkek_label": tc.mkek_label,
         "hmac_label": tc.hmac_label,
-        "slot_id": int(tc.slot_id) if tc.slot_id is not None else None,
+        "slot_id": tc.slot_id,
         "token_label": tc.token_label,
         "token_serial_number": tc.token_serial_number,
         "secret_store_id": store.id if store is not None else None,
@@ -53,34 +53,33 @@ def _serialize(tc, project, store, pin_secret_ref=None):
     return body
 
 
+# (exception class) -> (http status, log level, tenant message)
+# When tenant message is None, pecan.abort uses str(exc) — safe for exceptions
+# whose message only reflects caller-supplied input.
+_ERROR_MAP = (
+    (svc.AlreadyExists, 409, "warning",
+     "A token config already exists for this project"),
+    (svc.EndpointSlotConflict, 409, "warning", None),
+    (svc.TokenConfigNotFound, 404, "info", "No token config found"),
+    (svc.InvalidRequest, 400, "info", None),
+    (svc.ConfigKeyUnavailable, 500, "error", "Internal server error"),
+    (svc.TargetStoreUnavailable, 500, "error", "Internal server error"),
+    (svc.EndpointMapMisconfigured, 500, "error", "Internal server error"),
+)
+
+
 def _abort_service_error(exc):
     """Translate a service-layer error into an HTTP abort."""
-    if isinstance(exc, svc.AlreadyExists):
-        LOG.warning("Token config creation rejected (already exists): %s", exc)
-        pecan.abort(409, u._("A token config already exists for this project"))
-    elif isinstance(exc, svc.EndpointSlotConflict):
-        LOG.warning("Token config creation rejected (slot conflict): %s", exc)
-        pecan.abort(
-            409,
-            u._("Requested HSM endpoint is already in use"),
-        )
-    elif isinstance(exc, svc.TokenConfigNotFound):
-        pecan.abort(404, u._("No token config found"))
-    elif isinstance(exc, svc.InvalidRequest):
-        LOG.info("Token config request rejected (%s): %s",
-                 type(exc).__name__, exc)
-        pecan.abort(400, str(exc))
-    elif isinstance(exc, svc.ConfigKeyUnavailable):
-        LOG.error("HSM config key unavailable: %s", exc)
-        pecan.abort(500, u._("Internal server error"))
-    elif isinstance(exc, svc.TargetStoreUnavailable):
-        LOG.error("No secret store found for vendor: %s", exc)
-        pecan.abort(500, u._("Internal server error"))
-    elif isinstance(exc, svc.EndpointMapMisconfigured):
-        LOG.error("HSM endpoint map misconfigured: %s", exc)
-        pecan.abort(500, u._("Internal server error"))
-    else:
-        raise exc
+    for exc_class, status, level, message in _ERROR_MAP:
+        if isinstance(exc, exc_class):
+            getattr(LOG, level)(
+                "Token config request rejected (%s): %s",
+                type(exc).__name__, exc,
+            )
+            pecan.abort(status, u._(message) if message else str(exc))
+            return  # unreachable: pecan.abort raises
+    LOG.exception("Unmapped TokenConfigError subclass: %s", type(exc).__name__)
+    raise exc
 
 
 class TokenConfigController(controllers.ACLMixin):

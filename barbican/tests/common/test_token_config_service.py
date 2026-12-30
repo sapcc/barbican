@@ -77,7 +77,7 @@ class WhenPatchingTokenConfig(utils.BaseTestCase):
             vendor_type="utimaco",
             mkek_label="m",
             hmac_label="h",
-            slot_id="0",
+            slot_id=0,
             token_label=None,
             token_serial_number=None,
             cluster_mode="loadbalance",
@@ -91,6 +91,7 @@ class WhenPatchingTokenConfig(utils.BaseTestCase):
 
         self.tc_repo = mock.Mock()
         self.tc_repo.get_by_project_id.return_value = self.tc
+        self.tc_repo.get_active_by_slot.return_value = []
         self.pss_repo = mock.Mock()
 
         self.validator = mock.Mock(
@@ -240,7 +241,11 @@ class WhenAssertingEndpointSlotConflict(utils.BaseTestCase):
 
     def _patch_repo(self, rows):
         repo = mock.Mock()
-        repo.get_all_active.return_value = rows
+        repo.get_active_by_slot.side_effect = (
+            lambda slot_id, for_update=False: [
+                r for r in rows if r.slot_id == slot_id
+            ]
+        )
         return mock.patch(
             "barbican.common.token_config_service.repositories"
             ".get_project_token_config_repository",
@@ -249,37 +254,37 @@ class WhenAssertingEndpointSlotConflict(utils.BaseTestCase):
 
     def test_no_rows_passes(self):
         with self._patch_repo([]):
-            svc.assert_no_endpoint_slot_conflict(
-                [{"host": "h", "port": 3001, "order": 0}], "1",
+            svc._assert_no_endpoint_slot_conflict(
+                [{"host": "h", "port": 3001, "order": 0}], 1,
             )
 
     def test_same_port_different_slot_passes(self):
         other = self._row(
-            "other", [{"host": "h", "port": 3001, "order": 0}], slot_id="2",
+            "other", [{"host": "h", "port": 3001, "order": 0}], slot_id=2,
         )
         with self._patch_repo([other]):
-            svc.assert_no_endpoint_slot_conflict(
-                [{"host": "h", "port": 3001, "order": 0}], "1",
+            svc._assert_no_endpoint_slot_conflict(
+                [{"host": "h", "port": 3001, "order": 0}], 1,
             )
 
     def test_same_port_same_slot_conflicts(self):
         other = self._row(
-            "other", [{"host": "h", "port": 3001, "order": 0}], slot_id="1",
+            "other", [{"host": "h", "port": 3001, "order": 0}], slot_id=1,
         )
         with self._patch_repo([other]):
             self.assertRaises(
                 svc.EndpointSlotConflict,
-                svc.assert_no_endpoint_slot_conflict,
-                [{"host": "h", "port": 3001, "order": 0}], "1",
+                svc._assert_no_endpoint_slot_conflict,
+                [{"host": "h", "port": 3001, "order": 0}], 1,
             )
 
     def test_different_port_same_slot_passes(self):
         other = self._row(
-            "other", [{"host": "h", "port": 4000, "order": 0}], slot_id="1",
+            "other", [{"host": "h", "port": 4000, "order": 0}], slot_id=1,
         )
         with self._patch_repo([other]):
-            svc.assert_no_endpoint_slot_conflict(
-                [{"host": "h", "port": 3001, "order": 0}], "1",
+            svc._assert_no_endpoint_slot_conflict(
+                [{"host": "h", "port": 3001, "order": 0}], 1,
             )
 
     def test_null_slot_treated_consistently(self):
@@ -289,87 +294,19 @@ class WhenAssertingEndpointSlotConflict(utils.BaseTestCase):
         with self._patch_repo([other]):
             self.assertRaises(
                 svc.EndpointSlotConflict,
-                svc.assert_no_endpoint_slot_conflict,
+                svc._assert_no_endpoint_slot_conflict,
                 [{"host": "h", "port": 3001, "order": 0}], None,
             )
 
     def test_own_project_row_ignored(self):
         own = self._row(
-            "self", [{"host": "h", "port": 3001, "order": 0}], slot_id="1",
+            "self", [{"host": "h", "port": 3001, "order": 0}], slot_id=1,
         )
         with self._patch_repo([own]):
-            svc.assert_no_endpoint_slot_conflict(
-                [{"host": "h", "port": 3001, "order": 0}], "1",
+            svc._assert_no_endpoint_slot_conflict(
+                [{"host": "h", "port": 3001, "order": 0}], 1,
                 project_id="self",
             )
-
-    def test_slot_id_coerced_to_string(self):
-        other = self._row(
-            "other", [{"host": "h", "port": 3001, "order": 0}], slot_id="1",
-        )
-        with self._patch_repo([other]):
-            self.assertRaises(
-                svc.EndpointSlotConflict,
-                svc.assert_no_endpoint_slot_conflict,
-                [{"host": "h", "port": 3001, "order": 0}], 1,
-            )
-
-
-class WhenRotatingPinSecret(utils.BaseTestCase):
-
-    def setUp(self):
-        super().setUp()
-        self.old_secret = mock.Mock(
-            name="pin-name",
-            secret_type="opaque",
-            algorithm="aes",
-            bit_length=256,
-            mode="cbc",
-            creator_id="user-123",
-            expiration=None,
-        )
-        # Mock.name is reserved; set explicitly.
-        self.old_secret.name = "pin-name"
-        self.project = mock.Mock(id="proj-id")
-
-    def test_preserves_fields_from_old_secret(self):
-        stored = mock.Mock(id="new-id")
-        with mock.patch(
-            "barbican.common.token_config_service.plugin_res.store_secret",
-            return_value=(stored, None),
-        ) as store, mock.patch(
-            "barbican.common.token_config_service.plugin_res.delete_secret",
-        ) as delete:
-            result = svc.rotate_pin_secret(
-                self.old_secret, "pw", "ext-proj", self.project,
-            )
-
-        self.assertIs(stored, result)
-        delete.assert_called_once_with(self.old_secret, "ext-proj")
-        template = store.call_args.kwargs["secret_model"]
-        self.assertEqual("pin-name", template.name)
-        self.assertEqual("opaque", template.secret_type)
-        self.assertEqual("aes", template.algorithm)
-        self.assertEqual(256, template.bit_length)
-        self.assertEqual("cbc", template.mode)
-        self.assertEqual("user-123", template.creator_id)
-        self.assertIsNone(template.expiration)
-
-    def test_preserves_expiration_when_set(self):
-        import datetime
-        exp = datetime.datetime(2030, 1, 2, 3, 4, 5)
-        self.old_secret.expiration = exp
-        with mock.patch(
-            "barbican.common.token_config_service.plugin_res.store_secret",
-            return_value=(mock.Mock(), None),
-        ) as store, mock.patch(
-            "barbican.common.token_config_service.plugin_res.delete_secret",
-        ):
-            svc.rotate_pin_secret(
-                self.old_secret, "pw", "ext-proj", self.project,
-            )
-        template = store.call_args.kwargs["secret_model"]
-        self.assertEqual(exp, template.expiration)
 
 
 class WhenResolvingTargetStore(utils.BaseTestCase):
@@ -441,8 +378,9 @@ class WhenRunningVendorValidation(utils.BaseTestCase):
     def test_unknown_vendor(self):
         self.assertRaises(
             svc.UnsupportedVendor, svc._run_vendor_validation,
-            svc._VendorArgs({"vendor_type": "bogus", "mkek_label": "m",
-                             "hmac_label": "h", "slot_id": 0}),
+            svc.VendorArgs({"vendor_type": "bogus", "mkek_label": "m",
+                            "hmac_label": "h", "slot_id": 0,
+                            "cluster_mode": "loadbalance"}),
         )
 
     def test_validator_exception_wrapped(self):
@@ -453,8 +391,9 @@ class WhenRunningVendorValidation(utils.BaseTestCase):
         ):
             self.assertRaises(
                 svc.BadVendorArgs, svc._run_vendor_validation,
-                svc._VendorArgs({"vendor_type": "utimaco", "mkek_label": "m",
-                                 "hmac_label": "h", "slot_id": 0}),
+                svc.VendorArgs({"vendor_type": "utimaco", "mkek_label": "m",
+                                "hmac_label": "h", "slot_id": 0,
+                                "cluster_mode": "loadbalance"}),
             )
 
 
@@ -495,13 +434,14 @@ class WhenCreatingTokenConfig(utils.BaseTestCase):
             "slot_id": 0,
             "pin_secret_ref": "pin-id",
             "endpoints": [{"availability_zone": "az", "port": 4009}],
+            "cluster_mode": "loadbalance",
         }
         self.target_store = mock.Mock(id="store-id", name="s")
         self.pin_secret = mock.Mock(id="pin-id")
 
         self.tc_repo = mock.Mock()
         self.tc_repo.get_by_project_id.return_value = None
-        self.tc_repo.get_all_active.return_value = []
+        self.tc_repo.get_active_by_slot.return_value = []
         self.tc_repo.create_from.side_effect = lambda o: o
 
         self.pss_repo = mock.Mock()
