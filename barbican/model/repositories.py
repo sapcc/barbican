@@ -2629,14 +2629,15 @@ class ProjectTokenConfigRepo(BaseRepo):
 
         return entity
 
-    def get_all_active(self, session=None):
-        """Return all non-deleted ProjectTokenConfig rows."""
+    def get_active_by_slot(self, slot_id, for_update=False, session=None):
+        """Return active rows for a given `slot_id`."""
         session = self.get_session(session)
-        return (
-            session.query(models.ProjectTokenConfig)
-            .filter_by(deleted=False)
-            .all()
+        query = session.query(models.ProjectTokenConfig).filter_by(
+            slot_id=slot_id, deleted=False,
         )
+        if for_update:
+            query = query.with_for_update()
+        return query.all()
 
     def _build_get_project_entities_query(self, project_id, session):
         """Builds query for getting project token config for a project.

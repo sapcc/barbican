@@ -44,7 +44,12 @@ def upgrade():
         sa.Column(
             "token_serial_number", sa.String(length=64), nullable=True
         ),
-        sa.Column("slot_id", sa.String(length=255), nullable=True),
+        sa.Column(
+            "slot_id",
+            sa.Integer(),
+            nullable=False,
+            server_default="0",
+        ),
         sa.Column("token_label", sa.String(length=255), nullable=True),
         sa.Column(
             "cluster_mode",

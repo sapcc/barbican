@@ -23,7 +23,6 @@ import re
 from oslo_serialization import jsonutils as json
 from oslo_utils import timeutils
 import sqlalchemy as sa
-from sqlalchemy import event
 from sqlalchemy.ext import compiler
 from sqlalchemy.ext import declarative
 from sqlalchemy import orm
@@ -1796,8 +1795,10 @@ class ProjectTokenConfig(BASE, ModelBase):
     )
 
     slot_id = sa.Column(
-        sa.String(255),
-        nullable=True,
+        sa.Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
     )
 
     token_label = sa.Column(
@@ -1890,19 +1891,6 @@ class ProjectTokenConfig(BASE, ModelBase):
             seen_orders.add(order)
         return value
 
-    def check_token_identifier(self):
-        if not any([
-            self.token_serial_number,
-            self.slot_id,
-            self.token_label,
-        ]):
-            raise exception.Invalid(
-                u._(
-                    "at least one of token_serial_number, slot_id, or "
-                    "token_label must be set"
-                )
-            )
-
     # Transitional shim so the untouched plugin code keeps working until
     @property
     def partition_metadata(self):
@@ -1911,12 +1899,6 @@ class ProjectTokenConfig(BASE, ModelBase):
     @partition_metadata.setter
     def partition_metadata(self, value):
         self.vendor_metadata = value
-
-
-@event.listens_for(ProjectTokenConfig, "before_insert")
-@event.listens_for(ProjectTokenConfig, "before_update")
-def validate_project_token_config(mapper, connection, target):
-    target.check_token_identifier()
 
 
 class SecretConsumerMetadatum(BASE, SoftDeleteMixIn, ModelBase):
