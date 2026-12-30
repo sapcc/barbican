@@ -159,21 +159,14 @@ class WhenDeleting(utils.BaseTestCase):
             fn = inner
         return fn
 
-    def _patch_env(self, tc=None, delete_side_effect=None):
+    def _patch_env(self, delete_side_effect=None):
         project = mock.Mock(id="proj-id", external_id="ext-proj")
-        tc_repo = mock.Mock()
-        tc_repo.get_by_project_id.return_value = tc
 
         patches = [
             mock.patch(
                 "barbican.api.controllers.tokenconfig.res"
                 ".get_or_create_project",
                 return_value=project,
-            ),
-            mock.patch(
-                "barbican.api.controllers.tokenconfig.repositories"
-                ".get_project_token_config_repository",
-                return_value=tc_repo,
             ),
             mock.patch(
                 "barbican.api.controllers.tokenconfig.svc.delete_token_config",
@@ -189,29 +182,28 @@ class WhenDeleting(utils.BaseTestCase):
         ]
         mocks = [p.start() for p in patches]
         self.addCleanup(lambda: [p.stop() for p in patches])
-        return project, tc_repo, mocks[2], mocks[3], mocks[4]
+        return project, mocks[1], mocks[2], mocks[3]
 
     def test_happy_path_sets_204(self):
-        tc = _tc()
-        _, _, delete_fn, response, _ = self._patch_env(tc=tc)
+        _, delete_fn, response, _ = self._patch_env()
         ctrl = tokenconfig.TokenConfigController()
         raw = self._unwrap(ctrl)
-        result = raw(ctrl, "ext-proj")
-        self.assertIsNone(result)
+        raw(ctrl, "ext-proj")
         self.assertEqual(204, response.status)
         delete_fn.assert_called_once()
 
     def test_missing_aborts_404(self):
-        _, _, _, _, abort = self._patch_env(tc=None)
+        _, _, _, abort = self._patch_env(
+            delete_side_effect=svc.TokenConfigNotFound("missing"),
+        )
         ctrl = tokenconfig.TokenConfigController()
         raw = self._unwrap(ctrl)
         self.assertRaises(exc.HTTPError, raw, ctrl, "ext-proj")
         self.assertEqual(404, abort.call_args.args[0])
 
     def test_service_error_maps_to_abort(self):
-        tc = _tc()
-        _, _, _, _, abort = self._patch_env(
-            tc=tc, delete_side_effect=svc.InvalidRequest("boom"),
+        _, _, _, abort = self._patch_env(
+            delete_side_effect=svc.InvalidRequest("boom"),
         )
         ctrl = tokenconfig.TokenConfigController()
         raw = self._unwrap(ctrl)

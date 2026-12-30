@@ -488,8 +488,21 @@ def _apply_fields_to_row(tc, data, new_endpoints, new_envelope):
 
     tc.updated_at = timeutils.utcnow()
 
-def delete_token_config(tc, project):
-    """Soft-delete a token config and clear the preferred secret store."""
+
+def delete_token_config(project, external_project_id):
+    """Soft-delete `project`'s token config and clear its preferred store."""
+    tc_repo = repositories.get_project_token_config_repository()
+    tc = tc_repo.get_by_project_id(project.id, suppress_exception=True)
+    if tc is None:
+        raise TokenConfigNotFound(
+            f"no token config exists for project {external_project_id}"
+        )
+
+    LOG.debug(
+        "Deleting token config for project %s (tc=%s, vendor=%s)",
+        external_project_id, tc.id, tc.vendor_type,
+    )
+
     pss_repo = repositories.get_project_secret_store_repository()
     try:
         tc.credentials = {}
@@ -503,3 +516,8 @@ def delete_token_config(tc, project):
     except Exception:
         repositories.rollback()
         raise
+
+    LOG.info(
+        "Deleted token config %s for project %s (vendor=%s)",
+        tc.id, external_project_id, tc.vendor_type,
+    )
