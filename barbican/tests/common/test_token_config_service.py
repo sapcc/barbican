@@ -20,23 +20,122 @@ from barbican.common import token_config_service as svc
 from barbican.tests import utils
 
 
-class WhenPatchingTokenConfigPin(utils.BaseTestCase):
+class WhenGettingTokenConfig(utils.BaseTestCase):
 
     def setUp(self):
         super().setUp()
-        self.tc = mock.Mock(id="tc-id", credentials=None)
-        self.pin_secret = mock.Mock()
-        self.project = mock.Mock(id="proj-id")
-        self.new_pin = mock.Mock(id="new-pin")
+        self.tc = mock.Mock(id="tc-id")
+        self.project = mock.Mock(id="proj-id", external_id="ext")
+        self.store = mock.Mock(id="store-id")
+        self.tc_repo = mock.Mock()
+        self.tc_repo.get_by_project_id.return_value = self.tc
 
         patchers = [
             mock.patch(
-                "barbican.common.token_config_service.encrypt_pin_envelope",
-                return_value={"v": 1},
+                "barbican.common.token_config_service.repositories"
+                ".get_project_token_config_repository",
+                return_value=self.tc_repo,
             ),
             mock.patch(
-                "barbican.common.token_config_service.rotate_pin_secret",
-                return_value=self.new_pin,
+                "barbican.common.token_config_service.get_preferred_store",
+                return_value=self.store,
+            ),
+        ]
+        for p in patchers:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_returns_tc_and_store(self):
+        tc, store = svc.get_token_config(self.project, "ext")
+        self.assertIs(self.tc, tc)
+        self.assertIs(self.store, store)
+
+    def test_missing_tc_raises(self):
+        self.tc_repo.get_by_project_id.return_value = None
+        self.assertRaises(
+            svc.TokenConfigNotFound,
+            svc.get_token_config, self.project, "ext",
+        )
+
+    def test_missing_store_is_tolerated(self):
+        with mock.patch(
+            "barbican.common.token_config_service.get_preferred_store",
+            return_value=None,
+        ):
+            tc, store = svc.get_token_config(self.project, "ext")
+        self.assertIs(self.tc, tc)
+        self.assertIsNone(store)
+
+
+class WhenPatchingTokenConfig(utils.BaseTestCase):
+
+    def setUp(self):
+        super().setUp()
+        self.tc = mock.Mock(
+            id="tc-id",
+            credentials={"old": 1},
+            vendor_type="utimaco",
+            mkek_label="m",
+            hmac_label="h",
+            slot_id="0",
+            token_label=None,
+            token_serial_number=None,
+            cluster_mode="loadbalance",
+            endpoints=[{"host": "h", "port": 4009,
+                        "availability_zone": "az", "order": 0}],
+        )
+        self.project = mock.Mock(id="proj-id", external_id="ext")
+        self.pin_secret = mock.Mock(id="pin-id")
+        self.store = mock.Mock(id="store-id")
+        self.new_store = mock.Mock(id="new-store-id")
+
+        self.tc_repo = mock.Mock()
+        self.tc_repo.get_by_project_id.return_value = self.tc
+        self.pss_repo = mock.Mock()
+
+        self.validator = mock.Mock(
+            build_metadata=mock.Mock(return_value=None),
+        )
+
+        patchers = [
+            mock.patch(
+                "barbican.common.token_config_service.repositories"
+                ".get_project_token_config_repository",
+                return_value=self.tc_repo,
+            ),
+            mock.patch(
+                "barbican.common.token_config_service.repositories"
+                ".get_project_secret_store_repository",
+                return_value=self.pss_repo,
+            ),
+            mock.patch(
+                "barbican.common.token_config_service._encrypt_pin_envelope",
+                return_value={"v": 2},
+            ),
+            mock.patch(
+                "barbican.common.token_config_service._resolve_pin_by_id",
+                return_value=(self.pin_secret, "pw"),
+            ),
+            mock.patch(
+                "barbican.common.token_config_service.get_preferred_store",
+                return_value=self.store,
+            ),
+            mock.patch(
+                "barbican.common.token_config_service._resolve_target_store",
+                return_value=self.new_store,
+            ),
+            mock.patch(
+                "barbican.common.token_config_service._run_vendor_validation",
+                return_value=self.validator,
+            ),
+            mock.patch(
+                "barbican.common.token_config_service.hsm_endpoint_map"
+                ".resolve",
+                return_value=[{"host": "h2", "port": 4010,
+                               "availability_zone": "az2", "order": 0}],
+            ),
+            mock.patch.dict(
+                svc.vendor_pkg.VALIDATORS, {"utimaco": self.validator},
             ),
             mock.patch(
                 "barbican.common.token_config_service.repositories.commit",
@@ -49,26 +148,83 @@ class WhenPatchingTokenConfigPin(utils.BaseTestCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def test_updates_credentials_and_rotates_secret(self):
-        tc, new_secret = svc.patch_token_config_pin(
-            self.tc, self.pin_secret, "pw", "ext", self.project,
+    def test_pin_secret_ref_re_encrypts(self):
+        tc, store = svc.patch_token_config(
+            self.project, {"pin_secret_ref": "pin-id"}, "ext",
         )
-        self.assertEqual({"v": 1}, tc.credentials)
-        self.assertIs(self.new_pin, new_secret)
+        self.assertEqual({"v": 2}, tc.credentials)
+        self.assertIs(self.store, store)
+
+    def test_label_update_does_not_re_encrypt(self):
+        tc, _ = svc.patch_token_config(
+            self.project, {"mkek_label": "new-m"}, "ext",
+        )
+        self.assertEqual({"old": 1}, tc.credentials)  # untouched
+        self.assertEqual("new-m", tc.mkek_label)
+
+    def test_endpoints_replaced(self):
+        tc, _ = svc.patch_token_config(
+            self.project,
+            {"endpoints": [{"availability_zone": "az2", "port": 4010}]},
+            "ext",
+        )
+        self.assertEqual(
+            [{"host": "h2", "port": 4010,
+              "availability_zone": "az2", "order": 0}],
+            tc.endpoints,
+        )
+
+    def test_same_vendor_in_patch_does_not_flip_store(self):
+        tc, store = svc.patch_token_config(
+            self.project, {"vendor_type": "utimaco"}, "ext",
+        )
+        self.pss_repo.create_or_update_for_project.assert_not_called()
+        self.assertIs(self.store, store)
+
+    def test_label_only_patch_does_not_rebuild_metadata(self):
+        svc.patch_token_config(
+            self.project, {"pin_secret_ref": "pin-id"}, "ext",
+        )
+        self.validator.build_metadata.assert_not_called()
+
+    def test_vendor_shaped_patch_rebuilds_metadata(self):
+        svc.patch_token_config(
+            self.project, {"slot_id": 7}, "ext",
+        )
+        self.validator.build_metadata.assert_called_once()
+
+    def test_missing_tc_raises(self):
+        self.tc_repo.get_by_project_id.return_value = None
+        self.assertRaises(
+            svc.TokenConfigNotFound,
+            svc.patch_token_config,
+            self.project, {"pin_secret_ref": "pin-id"}, "ext",
+        )
 
     def test_rollback_on_error(self):
         with mock.patch(
-            "barbican.common.token_config_service.rotate_pin_secret",
-            side_effect=RuntimeError("store down"),
+            "barbican.common.token_config_service.repositories.commit",
+            side_effect=RuntimeError("db down"),
         ), mock.patch(
             "barbican.common.token_config_service.repositories.rollback",
         ) as rollback:
             self.assertRaises(
                 RuntimeError,
-                svc.patch_token_config_pin,
-                self.tc, self.pin_secret, "pw", "ext", self.project,
+                svc.patch_token_config,
+                self.project, {"pin_secret_ref": "pin-id"}, "ext",
             )
             rollback.assert_called_once()
+
+    def test_missing_preferred_store_raises(self):
+        with mock.patch(
+            "barbican.common.token_config_service.get_preferred_store",
+            return_value=None,
+        ):
+            self.assertRaises(
+                svc.TargetStoreUnavailable,
+                svc.patch_token_config,
+                self.project, {"pin_secret_ref": "pin-id"}, "ext",
+            )
 
 
 class WhenResolvingTargetStore(utils.BaseTestCase):
@@ -82,7 +238,7 @@ class WhenResolvingTargetStore(utils.BaseTestCase):
         ):
             self.assertRaises(
                 svc.TargetStoreUnavailable,
-                svc.resolve_target_store, "utimaco",
+                svc._resolve_target_store, "utimaco",
             )
 
 
@@ -90,7 +246,7 @@ class WhenResolvingPinById(utils.BaseTestCase):
 
     def test_empty_id_rejected(self):
         self.assertRaises(
-            svc.InvalidRequest, svc.resolve_pin_by_id,
+            svc.PinSecretNotFound, svc._resolve_pin_by_id,
             "", mock.Mock(external_id="proj"),
         )
 
@@ -101,7 +257,7 @@ class WhenResolvingPinById(utils.BaseTestCase):
         ) as get_repo:
             get_repo.return_value.get.return_value = None
             self.assertRaises(
-                svc.InvalidRequest, svc.resolve_pin_by_id,
+                svc.PinSecretNotFound, svc._resolve_pin_by_id,
                 "some-uuid", mock.Mock(external_id="proj"),
             )
 
@@ -115,33 +271,45 @@ class WhenResolvingPinById(utils.BaseTestCase):
             return_value=b"pw",
         ):
             get_repo.return_value.get.return_value = secret
-            result = svc.resolve_pin_by_id(
+            result = svc._resolve_pin_by_id(
                 "some-uuid", mock.Mock(external_id="proj"),
             )
         self.assertEqual((secret, "pw"), result)
+
+    def test_non_utf8_payload_raises_pin_secret_not_found(self):
+        with mock.patch(
+            "barbican.common.token_config_service.repositories"
+            ".get_secret_repository"
+        ) as get_repo, mock.patch(
+            "barbican.common.token_config_service.plugin_res.get_secret",
+            return_value=b"\xff\xfe\xfd",
+        ):
+            get_repo.return_value.get.return_value = mock.Mock()
+            self.assertRaises(
+                svc.PinSecretNotFound, svc._resolve_pin_by_id,
+                "some-uuid", mock.Mock(external_id="proj"),
+            )
 
 
 class WhenRunningVendorValidation(utils.BaseTestCase):
 
     def test_unknown_vendor(self):
         self.assertRaises(
-            svc.InvalidRequest, svc.run_vendor_validation,
-            {"vendor_type": "bogus", "mkek_label": "m",
-             "hmac_label": "h", "slot_id": 0},
-            [], "pw",
+            svc.UnsupportedVendor, svc._run_vendor_validation,
+            svc._VendorArgs({"vendor_type": "bogus", "mkek_label": "m",
+                             "hmac_label": "h", "slot_id": 0}),
         )
 
     def test_validator_exception_wrapped(self):
         validator = mock.Mock()
-        validator.validate_keys.side_effect = RuntimeError("hsm down")
+        validator.validate_args.side_effect = RuntimeError("bad args")
         with mock.patch.dict(
             svc.vendor_pkg.VALIDATORS, {"utimaco": validator},
         ):
             self.assertRaises(
-                svc.HSMValidationFailed, svc.run_vendor_validation,
-                {"vendor_type": "utimaco", "mkek_label": "m",
-                 "hmac_label": "h", "slot_id": 0},
-                [], "pw",
+                svc.BadVendorArgs, svc._run_vendor_validation,
+                svc._VendorArgs({"vendor_type": "utimaco", "mkek_label": "m",
+                                 "hmac_label": "h", "slot_id": 0}),
             )
 
 
@@ -150,11 +318,23 @@ class WhenEncryptingPinEnvelope(utils.BaseTestCase):
     def test_wraps_load_error(self):
         with mock.patch(
             "barbican.common.token_config_service.hsm_config_key"
-            ".load_config_key", side_effect=OSError("missing"),
+            ".load_config_key",
+            side_effect=svc.hsm_config_key.HSMConfigKeyError("missing"),
         ):
             self.assertRaises(
                 svc.ConfigKeyUnavailable,
-                svc.encrypt_pin_envelope, "pw",
+                svc._encrypt_pin_envelope, "pw",
+            )
+
+    def test_other_errors_propagate(self):
+        with mock.patch(
+            "barbican.common.token_config_service.hsm_config_key"
+            ".load_config_key",
+            side_effect=MemoryError("oom"),
+        ):
+            self.assertRaises(
+                MemoryError,
+                svc._encrypt_pin_envelope, "pw",
             )
 
 
@@ -163,16 +343,16 @@ class WhenCreatingTokenConfig(utils.BaseTestCase):
     def setUp(self):
         super().setUp()
         self.project = mock.Mock(id="proj-id")
-        self.fields = {
+        self.data = {
             "vendor_type": "utimaco",
             "mkek_label": "m",
             "hmac_label": "h",
             "slot_id": 0,
+            "pin_secret_ref": "pin-id",
+            "endpoints": [{"availability_zone": "az", "port": 4009}],
         }
-        self.endpoints = [{"host": "h", "port": 4009,
-                           "availability_zone": "az", "order": 0}]
         self.target_store = mock.Mock(id="store-id", name="s")
-        self.pin_secret = mock.Mock()
+        self.pin_secret = mock.Mock(id="pin-id")
 
         self.tc_repo = mock.Mock()
         self.tc_repo.get_by_project_id.return_value = None
@@ -180,7 +360,6 @@ class WhenCreatingTokenConfig(utils.BaseTestCase):
 
         self.pss_repo = mock.Mock()
 
-        self.new_pin = mock.Mock(id="new-pin")
         patchers = [
             mock.patch(
                 "barbican.common.token_config_service.repositories"
@@ -193,18 +372,28 @@ class WhenCreatingTokenConfig(utils.BaseTestCase):
                 return_value=self.pss_repo,
             ),
             mock.patch(
-                "barbican.common.token_config_service.encrypt_pin_envelope",
+                "barbican.common.token_config_service.hsm_endpoint_map"
+                ".resolve",
+                return_value=[{"host": "h", "port": 4009,
+                               "availability_zone": "az", "order": 0}],
+            ),
+            mock.patch(
+                "barbican.common.token_config_service._resolve_target_store",
+                return_value=self.target_store,
+            ),
+            mock.patch(
+                "barbican.common.token_config_service._resolve_pin_by_id",
+                return_value=(self.pin_secret, "pw"),
+            ),
+            mock.patch(
+                "barbican.common.token_config_service._encrypt_pin_envelope",
                 return_value={"v": 1},
             ),
             mock.patch(
-                "barbican.common.token_config_service.run_vendor_validation",
+                "barbican.common.token_config_service._run_vendor_validation",
                 return_value=mock.Mock(
                     build_metadata=mock.Mock(return_value=None),
                 ),
-            ),
-            mock.patch(
-                "barbican.common.token_config_service.rotate_pin_secret",
-                return_value=self.new_pin,
             ),
             mock.patch(
                 "barbican.common.token_config_service.repositories.commit",
@@ -218,16 +407,10 @@ class WhenCreatingTokenConfig(utils.BaseTestCase):
             self.addCleanup(p.stop)
 
     def test_happy_path(self):
-        row, pin = svc.create_token_config(
-            project=self.project,
-            fields=self.fields,
-            endpoints=self.endpoints,
-            pin_secret=self.pin_secret,
-            pin_plaintext="pw",
-            target_store=self.target_store,
-            external_project_id="ext",
+        row, store = svc.create_token_config(
+            self.project, self.data, "ext",
         )
-        self.assertIs(self.new_pin, pin)
+        self.assertIs(self.target_store, store)
         self.assertEqual("utimaco", row.vendor_type)
         self.pss_repo.create_or_update_for_project.assert_called_once_with(
             "proj-id", "store-id",
@@ -237,10 +420,7 @@ class WhenCreatingTokenConfig(utils.BaseTestCase):
         self.tc_repo.get_by_project_id.return_value = mock.Mock()
         self.assertRaises(
             svc.AlreadyExists, svc.create_token_config,
-            project=self.project, fields=self.fields,
-            endpoints=self.endpoints, pin_secret=self.pin_secret,
-            pin_plaintext="pw", target_store=self.target_store,
-            external_project_id="ext",
+            self.project, self.data, "ext",
         )
 
     def test_constraint_race_becomes_already_exists(self):
@@ -249,20 +429,27 @@ class WhenCreatingTokenConfig(utils.BaseTestCase):
         )
         self.assertRaises(
             svc.AlreadyExists, svc.create_token_config,
-            project=self.project, fields=self.fields,
-            endpoints=self.endpoints, pin_secret=self.pin_secret,
-            pin_plaintext="pw", target_store=self.target_store,
-            external_project_id="ext",
+            self.project, self.data, "ext",
         )
 
-    def test_skip_hsm_checks_bypasses_validation(self):
-        with mock.patch.dict(
-            svc.vendor_pkg.VALIDATORS, {"utimaco": mock.Mock()},
+    def test_endpoint_map_misconfigured_wrapped(self):
+        with mock.patch(
+            "barbican.common.token_config_service.hsm_endpoint_map.resolve",
+            side_effect=svc.hsm_endpoint_map.HSMEndpointMapConfigError(
+                "bad config",
+            ),
         ):
-            svc.create_token_config(
-                project=self.project, fields=self.fields,
-                endpoints=self.endpoints, pin_secret=self.pin_secret,
-                pin_plaintext="pw", target_store=self.target_store,
-                external_project_id="ext",
-                skip_hsm_checks=True,
+            self.assertRaises(
+                svc.EndpointMapMisconfigured, svc.create_token_config,
+                self.project, self.data, "ext",
+            )
+
+    def test_endpoint_map_user_error_wrapped(self):
+        with mock.patch(
+            "barbican.common.token_config_service.hsm_endpoint_map.resolve",
+            side_effect=svc.hsm_endpoint_map.HSMEndpointMapError("bad az"),
+        ):
+            self.assertRaises(
+                svc.BadEndpoints, svc.create_token_config,
+                self.project, self.data, "ext",
             )

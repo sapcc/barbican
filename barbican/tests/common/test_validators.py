@@ -1861,7 +1861,7 @@ class WhenTestingTokenConfigPostValidator(utils.BaseTestCase):
     def test_accepts_missing_slot_id(self):
         del self.body["slot_id"]
         result = self.validator.validate(self.body)
-        self.assertNotIn("slot_id", result)
+        self.assertEqual(0, result["slot_id"])
 
     def test_rejects_non_integer_slot_id(self):
         self.body["slot_id"] = "0"
@@ -1923,10 +1923,25 @@ class WhenTestingTokenConfigPatchValidator(utils.BaseTestCase):
         super().setUp()
         self.validator = validators.TokenConfigPatchValidator()
 
-    def test_accepts_pin_secret_ref(self):
+    def test_accepts_single_field(self):
         self.validator.validate({"pin_secret_ref": "http://x/v1/secrets/y"})
+        self.validator.validate({"mkek_label": "new-mkek"})
+        self.validator.validate({"slot_id": 5})
 
-    def test_rejects_missing_pin_secret_ref(self):
+    def test_accepts_multiple_fields(self):
+        self.validator.validate({
+            "mkek_label": "m", "hmac_label": "h", "slot_id": 3,
+        })
+
+    def test_accepts_endpoints(self):
+        self.validator.validate({
+            "endpoints": [{"availability_zone": "az1", "port": 4009}],
+        })
+
+    def test_accepts_null_token_label(self):
+        self.validator.validate({"token_label": None})
+
+    def test_rejects_empty_body(self):
         self.assertRaises(excep.InvalidObject,
                           self.validator.validate, {})
 
@@ -1939,4 +1954,16 @@ class WhenTestingTokenConfigPatchValidator(utils.BaseTestCase):
         self.assertRaises(
             excep.InvalidObject, self.validator.validate,
             {"pin_secret_ref": "x", "extra": "nope"},
+        )
+
+    def test_rejects_unsupported_vendor(self):
+        self.assertRaises(
+            excep.InvalidObject, self.validator.validate,
+            {"vendor_type": "bogus"},
+        )
+
+    def test_rejects_negative_slot_id(self):
+        self.assertRaises(
+            excep.InvalidObject, self.validator.validate,
+            {"slot_id": -1},
         )

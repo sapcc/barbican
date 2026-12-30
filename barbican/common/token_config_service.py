@@ -14,16 +14,14 @@
 #    under the License.
 
 """
-Service layer for project token config onboarding and PIN rotation.
+Service layer for project token config onboarding.
 
 Workflow:
   * Decrypt a CU PIN secret via plugin resources
-  * Run per-vendor argument with HSM key validation
+  * Run per-vendor argument validation (no live HSM probe)
   * Encrypt the PIN envelope with the TPM HSM config key
   * Insert the ProjectTokenConfig row
   * Flip the project's preferred secret store
-  * Create a new PIN secret under the switched store, delete the old one
-  * Re-encrypt the PIN envelope (PATCH / rotation)
 """
 
 import uuid
@@ -35,18 +33,22 @@ from oslo_config import cfg
 
 from barbican.common import exception
 from barbican.common import hsm_config_key
+from barbican.common import hsm_endpoint_map
 from barbican.common import secret_store_resolver
 from barbican.common import utils
 from barbican.model import models
 from barbican.model import repositories
-from barbican.plugin.crypto import multitenant_p11_crypto
 from barbican.plugin.crypto import vendor as vendor_pkg
 from barbican.plugin import resources as plugin_res
 
 LOG = utils.getLogger(__name__)
 
-_PIN_CONTENT_TYPE = "text/plain"
 _SUPPORTED_VENDORS = frozenset({"utimaco"})
+
+_VENDOR_FIELDS = frozenset({
+    "vendor_type", "mkek_label", "hmac_label", "slot_id",
+    "token_label", "token_serial_number", "cluster_mode",
+})
 
 
 class TokenConfigError(Exception):
@@ -57,8 +59,20 @@ class InvalidRequest(TokenConfigError):
     """Caller-supplied data is invalid (maps to HTTP 400)."""
 
 
-class HSMValidationFailed(TokenConfigError):
-    """Vendor validator rejected args or could not reach the HSM."""
+class UnsupportedVendor(InvalidRequest):
+    """`vendor_type` is not supported."""
+
+
+class PinSecretNotFound(InvalidRequest):
+    """`pin_secret_ref` does not resolve to an existing secret."""
+
+
+class BadVendorArgs(InvalidRequest):
+    """The vendor's `validate_args` rejected the request body."""
+
+
+class BadEndpoints(InvalidRequest):
+    """The request's `endpoints` list is invalid."""
 
 
 class ConfigKeyUnavailable(TokenConfigError):
@@ -69,14 +83,22 @@ class AlreadyExists(TokenConfigError):
     """A ProjectTokenConfig already exists for this project."""
 
 
+class TokenConfigNotFound(TokenConfigError):
+    """No ProjectTokenConfig exists for this project."""
+
+
 class TargetStoreUnavailable(TokenConfigError):
     """No usable SecretStore registered for the vendor."""
+
+
+class EndpointMapMisconfigured(TokenConfigError):
+    """The HSM endpoint map config is unreadable or malformed."""
 
 
 class _VendorArgs(object):
     """Attribute that matches what vendor validators expect."""
 
-    def __init__(self, fields, pin, hmac_key_type=None):
+    def __init__(self, fields):
         self.vendor_type = fields["vendor_type"]
         self.mkek_label = fields["mkek_label"]
         self.hmac_label = fields["hmac_label"]
@@ -84,19 +106,17 @@ class _VendorArgs(object):
         self.token_label = fields.get("token_label")
         self.token_serial_number = fields.get("token_serial_number")
         self.cluster_mode = fields.get("cluster_mode", "loadbalance")
-        self.pin = pin
-        self.hmac_key_type = hmac_key_type
 
 
 def _require_supported_vendor(vendor_type):
     if vendor_type not in _SUPPORTED_VENDORS:
-        raise InvalidRequest(
+        raise UnsupportedVendor(
             f"unsupported vendor_type {vendor_type!r}; "
             f"expected one of {sorted(_SUPPORTED_VENDORS)}"
         )
 
 
-def resolve_target_store(vendor_type):
+def _resolve_target_store(vendor_type):
     """Return the unique active SecretStore row for `vendor_type`."""
     _require_supported_vendor(vendor_type)
     try:
@@ -123,13 +143,13 @@ def get_preferred_store(project_id):
     return stores_repo.get(pss.secret_store_id, suppress_exception=True)
 
 
-def resolve_pin_by_id(pin_secret_id, project_model):
+def _resolve_pin_by_id(pin_secret_id, project_model):
     """Resolve `pin_secret_id` to `(secret_model, plaintext)`.
 
     Fetches the secret via the project's current secret store.
     """
     if not pin_secret_id:
-        raise InvalidRequest("pin_secret_id is required")
+        raise PinSecretNotFound("pin_secret_id is required")
 
     secret_repo = repositories.get_secret_repository()
     secret = secret_repo.get(
@@ -138,39 +158,33 @@ def resolve_pin_by_id(pin_secret_id, project_model):
         suppress_exception=True,
     )
     if secret is None:
-        raise InvalidRequest("pin secret not found")
+        raise PinSecretNotFound("pin secret not found")
 
-    plaintext = plugin_res.get_secret(
-        _PIN_CONTENT_TYPE, secret, project_model,
-    )
+    plaintext = plugin_res.get_secret("*/*", secret, project_model)
     if isinstance(plaintext, bytes):
-        plaintext = plaintext.decode("utf-8")
+        try:
+            plaintext = plaintext.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise PinSecretNotFound(
+                "pin secret payload is not valid UTF-8"
+            ) from exc
     return secret, plaintext
 
 
-def run_vendor_validation(fields, endpoints, pin,
-                          library_path=None, hmac_key_type=None):
-    """Dispatch to the vendor validator for `fields["vendor_type"]`.
-
-    Runs both `validate_args` and `validate_keys` (opens an
-    authenticated PKCS#11 session and confirms MKEK + HMAC exist).
-    """
-    vendor_type = fields["vendor_type"]
+def _run_vendor_validation(args):
+    """Dispatch to vendor's `validate_args` for `vendor_args.vendor_type`."""
+    vendor_type = args.vendor_type
     _require_supported_vendor(vendor_type)
     validator = vendor_pkg.VALIDATORS[vendor_type]
 
-    args = _VendorArgs(fields, pin, hmac_key_type=hmac_key_type)
     try:
         validator.validate_args(args)
-        validator.validate_keys(
-            endpoints, args, library_path=library_path,
-        )
     except Exception as exc:
-        raise HSMValidationFailed(str(exc)) from exc
+        raise BadVendorArgs(str(exc)) from exc
     return validator
 
 
-def encrypt_pin_envelope(plaintext):
+def _encrypt_pin_envelope(plaintext):
     """Encrypt `plaintext` into a PIN envelope.
 
     Loads the HSM config key and encrypts `plaintext` into the envelope
@@ -179,17 +193,13 @@ def encrypt_pin_envelope(plaintext):
     try:
         key = hsm_config_key.load_config_key(cfg.CONF.config_key_path)
         return hsm_config_key.encrypt_pin(plaintext, key)
-    except Exception as exc:
+    except hsm_config_key.HSMConfigKeyError as exc:
         raise ConfigKeyUnavailable(str(exc)) from exc
 
 
-def build_token_config_row(fields, endpoints, envelope, project_id,
-                           validator=None, pin=None):
-    """Populate a `ProjectTokenConfig` model without inserting it.
-
-    `pin` is only passed to the vendor's `build_metadata` and never
-    stored on the row.
-    """
+def _build_token_config_row(fields, endpoints, envelope, project_id,
+                            validator, args):
+    """Populate a `ProjectTokenConfig` model."""
     obj = models.ProjectTokenConfig()
     obj.id = str(uuid.uuid4())
     obj.created_at = timeutils.utcnow()
@@ -209,44 +219,14 @@ def build_token_config_row(fields, endpoints, envelope, project_id,
     obj.status = models.States.ACTIVE
     obj.deleted = False
 
-    if validator is not None:
-        metadata = validator.build_metadata(
-            _VendorArgs(fields, pin=pin), endpoints,
-        )
-        if metadata:
-            obj.vendor_metadata = metadata
+    metadata = validator.build_metadata(args, endpoints)
+    if metadata:
+        obj.vendor_metadata = metadata
     return obj
 
 
-def rotate_pin_secret(old_secret, plaintext, external_project_id,
-                      project_model):
-    """Rotate the PIN secret under the project's preferred store.
-
-    Creates a new PIN secret under the project's *current* preferred
-    secret store, then deletes `old_secret`. Returns the new secret.
-    """
-    new_secret = models.Secret({
-        "name": old_secret.name,
-        "secret_type": old_secret.secret_type,
-    })
-    new_secret, _ = plugin_res.store_secret(
-        unencrypted_raw=plaintext,
-        content_type_raw=_PIN_CONTENT_TYPE,
-        content_encoding=None,
-        secret_model=new_secret,
-        project_model=project_model,
-    )
-
-    plugin_res.delete_secret(old_secret, external_project_id)
-
-    return new_secret
-
-
-def assert_no_existing_token_config(project_id):
-    """Raise `AlreadyExists` if a token config already exists.
-
-    Looks up by `project_id`.
-    """
+def _assert_no_existing_token_config(project_id):
+    """Raise `AlreadyExists` if a token config already exists."""
     tc_repo = repositories.get_project_token_config_repository()
     if tc_repo.get_by_project_id(
             project_id, suppress_exception=True) is not None:
@@ -255,56 +235,40 @@ def assert_no_existing_token_config(project_id):
         )
 
 
-def resolve_plugin_options(target_store):
-    """Return `(library_path, hmac_key_type)` for `target_store`.
-
-    Reads from `[multitenant_p11_crypto_plugin:<name>]`.
-    """
-    plugin_name = getattr(target_store, "crypto_plugin", None)
-    if not plugin_name:
-        return None, None
-    section = f"multitenant_p11_crypto_plugin:{plugin_name}"
+def _resolve_endpoints(vendor_type, raw_endpoints):
     try:
-        group = getattr(multitenant_p11_crypto.CONF, section)
-    except (cfg.NoSuchOptError, cfg.NoSuchGroupError):
-        return None, None
-    return (
-        getattr(group, "library_path", None),
-        getattr(group, "hmac_key_type", None),
+        return hsm_endpoint_map.resolve(vendor_type, raw_endpoints)
+    except hsm_endpoint_map.HSMEndpointMapConfigError as exc:
+        raise EndpointMapMisconfigured(str(exc)) from exc
+    except hsm_endpoint_map.HSMEndpointMapError as exc:
+        raise BadEndpoints(str(exc)) from exc
+
+
+def create_token_config(project, data, external_project_id):
+    """End-to-end onboarding transaction."""
+    _assert_no_existing_token_config(project.id)
+
+    endpoints = _resolve_endpoints(
+        data["vendor_type"], data["endpoints"],
+    )
+    target_store = _resolve_target_store(data["vendor_type"])
+    _, pin_plaintext = _resolve_pin_by_id(data["pin_secret_ref"], project)
+
+    LOG.debug(
+        "Creating token config for project %s (vendor=%s, slot=%s, "
+        "endpoints=%d)",
+        external_project_id, data.get("vendor_type"),
+        data.get("slot_id"), len(endpoints),
     )
 
-
-def create_token_config(project, fields, endpoints, pin_secret,
-                        pin_plaintext, target_store,
-                        external_project_id,
-                        library_path=None,
-                        hmac_key_type=None,
-                        skip_hsm_checks=False):
-    """End-to-end onboarding transaction."""
-    assert_no_existing_token_config(project.id)
-
-    resolved_lib, resolved_hmac = resolve_plugin_options(target_store)
-    if library_path is None:
-        library_path = resolved_lib
-    if hmac_key_type is None:
-        hmac_key_type = resolved_hmac
-
-    if not skip_hsm_checks:
-        validator = run_vendor_validation(
-            fields, endpoints, pin_plaintext,
-            library_path=library_path, hmac_key_type=hmac_key_type,
-        )
-    else:
-        vendor_type = fields["vendor_type"]
-        _require_supported_vendor(vendor_type)
-        validator = vendor_pkg.VALIDATORS[vendor_type]
-
-    envelope = encrypt_pin_envelope(pin_plaintext)
+    vendor_args = _VendorArgs(data)
+    validator = _run_vendor_validation(vendor_args)
+    envelope = _encrypt_pin_envelope(pin_plaintext)
 
     try:
-        row = build_token_config_row(
-            fields, endpoints, envelope, project.id,
-            validator=validator, pin=pin_plaintext,
+        row = _build_token_config_row(
+            data, endpoints, envelope, project.id,
+            validator=validator, args=vendor_args,
         )
         tc_repo = repositories.get_project_token_config_repository()
         tc_repo.create_from(row)
@@ -312,9 +276,6 @@ def create_token_config(project, fields, endpoints, pin_secret,
         pss_repo = repositories.get_project_secret_store_repository()
         pss_repo.create_or_update_for_project(project.id, target_store.id)
 
-        new_pin_secret = rotate_pin_secret(
-            pin_secret, pin_plaintext, external_project_id, project,
-        )
         repositories.commit()
     except (exception.ConstraintCheck, sa_exc.IntegrityError) as exc:
         # Lost the race to another concurrent onboarding for this project.
@@ -330,26 +291,146 @@ def create_token_config(project, fields, endpoints, pin_secret,
         "Created project token config %s (project=%s, store=%s)",
         row.id, external_project_id, target_store.name,
     )
-    return row, new_pin_secret
+    return row, target_store
 
 
-def patch_token_config_pin(tc, pin_secret, pin_plaintext,
-                           external_project_id, project_model):
-    """Re-encrypt the PIN envelope and rotate the PIN secret atomically.
-
-    Updates `tc.credentials` with a freshly-encrypted envelope, creates
-    a new internal Barbican secret for the PIN under the project's current
-    preferred store, and deletes `pin_secret`. Returns `(tc, new_secret)`.
-    """
-    envelope = encrypt_pin_envelope(pin_plaintext)
-    try:
-        tc.credentials = envelope
-        tc.updated_at = timeutils.utcnow()
-        new_pin_secret = rotate_pin_secret(
-            pin_secret, pin_plaintext, external_project_id, project_model,
+def get_token_config(project, external_project_id):
+    """Fetch `project`'s token config and current preferred store."""
+    tc_repo = repositories.get_project_token_config_repository()
+    tc = tc_repo.get_by_project_id(project.id, suppress_exception=True)
+    if tc is None:
+        raise TokenConfigNotFound(
+            f"no token config exists for project {external_project_id}"
         )
+    store = get_preferred_store(project.id)
+    return tc, store
+
+
+def patch_token_config(project, data, external_project_id):
+    """Apply a partial update to `project`'s token config."""
+    tc_repo = repositories.get_project_token_config_repository()
+    tc = tc_repo.get_by_project_id(project.id, suppress_exception=True)
+    if tc is None:
+        raise TokenConfigNotFound(
+            f"no token config exists for project {external_project_id}"
+        )
+
+    LOG.debug(
+        "Updating token config for project %s (tc=%s, fields=%s)",
+        external_project_id, tc.id, sorted(data.keys()),
+    )
+
+    merged = _merge_tc_fields(tc, data)
+    vendor_changed = "vendor_type" in data and (
+        data["vendor_type"] != tc.vendor_type
+    )
+
+    # Re-validate vendor args against the merged view whenever any
+    # vendor-shaped field changed.
+    if _VENDOR_FIELDS & data.keys():
+        validator = _run_vendor_validation(_VendorArgs(merged))
+    else:
+        validator = vendor_pkg.VALIDATORS[tc.vendor_type]
+
+    # Re-resolve endpoints when either the list or the vendor changed —
+    # the endpoint map is keyed by vendor.
+    new_endpoints = None
+    if "endpoints" in data or vendor_changed:
+        new_endpoints = _resolve_endpoints(
+            merged["vendor_type"], merged["endpoints"],
+        )
+
+    # PIN rotation when caller sent a new secret ref.
+    new_envelope = None
+    if "pin_secret_ref" in data:
+        _, pin_plaintext = _resolve_pin_by_id(
+            data["pin_secret_ref"], project,
+        )
+        new_envelope = _encrypt_pin_envelope(pin_plaintext)
+
+    # Resolve the target secret store.
+    if vendor_changed:
+        target_store = _resolve_target_store(data["vendor_type"])
+    else:
+        target_store = get_preferred_store(project.id)
+        if target_store is None:
+            raise TargetStoreUnavailable(
+                f"token config {tc.id} has no preferred secret store"
+            )
+
+    rebuild_metadata = (
+        bool(_VENDOR_FIELDS & data.keys()) or new_endpoints is not None
+    )
+
+    try:
+        _apply_fields_to_row(
+            tc, data, new_endpoints, new_envelope, validator,
+            rebuild_metadata,
+        )
+
+        if vendor_changed:
+            pss_repo = repositories.get_project_secret_store_repository()
+            pss_repo.create_or_update_for_project(
+                project.id, target_store.id,
+            )
+
         repositories.commit()
     except Exception:
         repositories.rollback()
         raise
-    return tc, new_pin_secret
+
+    LOG.info(
+        "Updated project token config %s (project=%s)",
+        tc.id, external_project_id,
+    )
+    return tc, target_store
+
+
+def _merge_tc_fields(tc, data):
+    """Return a field dict representing `tc` overlaid with `data`."""
+    merged = {
+        "vendor_type": tc.vendor_type,
+        "mkek_label": tc.mkek_label,
+        "hmac_label": tc.hmac_label,
+        "slot_id": int(tc.slot_id) if tc.slot_id is not None else None,
+        "token_label": tc.token_label,
+        "token_serial_number": tc.token_serial_number,
+        "cluster_mode": tc.cluster_mode,
+        "endpoints": tc.endpoints,
+    }
+    merged.update(data)
+    return merged
+
+
+def _apply_fields_to_row(tc, data, new_endpoints, new_envelope, validator,
+                         rebuild_metadata):
+    """Mutate `tc` in place with the patched fields."""
+    if "vendor_type" in data:
+        tc.vendor_type = data["vendor_type"]
+    if "mkek_label" in data:
+        tc.mkek_label = data["mkek_label"]
+    if "hmac_label" in data:
+        tc.hmac_label = data["hmac_label"]
+    if "slot_id" in data:
+        tc.slot_id = (
+            str(data["slot_id"]) if data["slot_id"] is not None else None
+        )
+    if "token_label" in data:
+        tc.token_label = data["token_label"]
+    if "token_serial_number" in data:
+        tc.token_serial_number = data["token_serial_number"]
+    if "cluster_mode" in data:
+        tc.cluster_mode = data["cluster_mode"]
+    if new_endpoints is not None:
+        tc.endpoints = new_endpoints
+    if new_envelope is not None:
+        tc.credentials = new_envelope
+
+    if rebuild_metadata:
+        metadata = validator.build_metadata(
+            _VendorArgs(_merge_tc_fields(tc, {})), tc.endpoints,
+        )
+        if metadata:
+            tc.vendor_metadata = metadata
+
+    tc.updated_at = timeutils.utcnow()
