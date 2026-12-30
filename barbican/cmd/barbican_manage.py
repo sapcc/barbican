@@ -465,7 +465,7 @@ class SAPCommands(object):
         dest="slot_id",
         type=int,
         metavar="<slot-id>",
-        help="HSM slot ID (required)",
+        help="HSM slot ID (optional, defaults to 0)",
     )
     @args(
         "--pin-secret-ref",
@@ -503,16 +503,6 @@ class SAPCommands(object):
         help="HMAC key label stored on this token",
     )
     @args(
-        "--skip-hsm-checks",
-        dest="skip_hsm_checks",
-        action="store_true",
-        default=False,
-        help=(
-            "Skip HSM connectivity and MKEK/HMAC key-existence checks. "
-            "Useful for pre-provisioning configs before the HSM is live."
-        ),
-    )
-    @args(
         "--debug",
         dest="debug",
         action="store_true",
@@ -531,7 +521,6 @@ class SAPCommands(object):
         token_serial_number=None,
         mkek_label=None,
         hmac_label=None,
-        skip_hsm_checks=False,
         cluster_mode="loadbalance",
         debug=False,
     ):
@@ -545,7 +534,6 @@ class SAPCommands(object):
             token_serial_number=token_serial_number,
             mkek_label=mkek_label,
             hmac_label=hmac_label,
-            skip_hsm_checks=skip_hsm_checks,
             cluster_mode=cluster_mode,
             debug=debug,
         )

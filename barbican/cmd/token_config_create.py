@@ -14,7 +14,6 @@
 #    under the License.
 
 
-from barbican.common import hsm_endpoint_map
 from barbican.common import resources
 from barbican.common import token_config_service as svc
 from barbican.common import utils
@@ -30,7 +29,6 @@ _COMMON_REQUIRED_ARGS = (
     "pin_secret_ref",
     "mkek_label",
     "hmac_label",
-    "slot_id",
 )
 
 
@@ -93,10 +91,6 @@ def _parse_endpoints(args):
     return [_parse_endpoint(r) for r in raw_list]
 
 
-def _build_endpoints(parsed_endpoints, vendor_type):
-    return hsm_endpoint_map.resolve(vendor_type, parsed_endpoints)
-
-
 def create_token_config(args):
     if getattr(args, "debug", False):
         LOG.logger.setLevel("DEBUG")
@@ -112,59 +106,38 @@ def create_token_config(args):
     if missing:
         raise ValueError(f"Missing required arguments: {', '.join(missing)}")
 
-    # Step 2: parse + resolve endpoints via the same config map the API uses.
-    LOG.info("[ Step 2 ] Parsing + resolving endpoints...")
+    # Step 2: parse endpoints.
+    LOG.info("[ Step 2 ] Parsing endpoints...")
     parsed_endpoints = _parse_endpoints(args)
-    endpoints = _build_endpoints(parsed_endpoints, args.vendor_type)
 
     # Step 3: resolve project.
     LOG.info("[ Step 3 ] Resolving project %s...", args.external_project_id)
     project = resources.get_or_create_project(args.external_project_id)
     LOG.debug("Barbican project id: %s", project.id)
-    svc.assert_no_existing_token_config(project.id)
 
-    # Step 4: auto-detect target secret store.
-    LOG.info("[ Step 4 ] Resolving target secret store...")
-    target_store = svc.resolve_target_store(args.vendor_type)
-    LOG.debug(
-        "Target secret store: %s (%s)", target_store.name, target_store.id,
-    )
-
-    # Step 5: resolve the CU PIN secret.
-    LOG.info("[ Step 5 ] Resolving PIN from secret %s...", args.pin_secret_ref)
-    pin_secret, pin_plaintext = svc.resolve_pin_by_id(
-        args.pin_secret_ref, project,
-    )
-
-    # Step 6: delegate the whole write transaction.
-    LOG.info("[ Step 6 ] Creating token config...")
-    fields = {
+    # Step 4: delegate the whole onboarding to the service.
+    LOG.info("[ Step 4 ] Creating token config...")
+    data = {
         "vendor_type": args.vendor_type,
+        "endpoints": parsed_endpoints,
+        "pin_secret_ref": args.pin_secret_ref,
         "mkek_label": args.mkek_label,
         "hmac_label": args.hmac_label,
-        "slot_id": args.slot_id,
+        "slot_id": args.slot_id if args.slot_id is not None else 0,
         "token_label": getattr(args, "token_label", None),
         "token_serial_number": getattr(args, "token_serial_number", None),
         "cluster_mode": getattr(args, "cluster_mode", "loadbalance"),
     }
-    token_config, new_pin_secret = svc.create_token_config(
-        project=project,
-        fields=fields,
-        endpoints=endpoints,
-        pin_secret=pin_secret,
-        pin_plaintext=pin_plaintext,
-        target_store=target_store,
-        external_project_id=args.external_project_id,
-        skip_hsm_checks=getattr(args, "skip_hsm_checks", False),
+    token_config, target_store = svc.create_token_config(
+        project, data, args.external_project_id,
     )
 
-    LOG.info("[ Step 7 ] Done.")
+    LOG.info("[ Step 5 ] Done.")
     LOG.info(
         "  Project:        %s  (internal: %s)",
         args.external_project_id, project.id,
     )
     LOG.info("  Token config:   %s", token_config.id)
     LOG.info("  Secret store:   %s  (%s)", target_store.name, target_store.id)
-    LOG.info("  PIN secret:     %s", new_pin_secret.id)
 
     return token_config
