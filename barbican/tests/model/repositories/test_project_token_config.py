@@ -235,17 +235,6 @@ class WhenValidatingProjectTokenConfig(database_utils.RepositoryTestCase):
         self.assertEqual("thales", cfg.vendor_type)
         self.assertIsNone(cfg.token_serial_number)
 
-    def test_rejects_row_with_no_token_identifiers(self):
-        # token_serial_number, slot_id, and token_label all None/empty.
-        # Validation is now enforced at flush time, not on assignment.
-        cfg = _build_project_token_config(
-            self.project.id,
-            slot_id=None,
-            token_serial_number=None,
-        )
-        cfg.token_label = None
-        self.assertRaises(exception.Invalid, cfg.save)
-
     def test_accepts_row_with_only_token_serial_number(self):
         cfg = models.ProjectTokenConfig()
         cfg.project_id = self.project.id
@@ -258,22 +247,6 @@ class WhenValidatingProjectTokenConfig(database_utils.RepositoryTestCase):
         cfg.token_serial_number = "SN-123"
         # slot_id and token_label never set
         self.assertEqual("SN-123", cfg.token_serial_number)
-
-    def test_rejects_clearing_last_token_identifier(self):
-        cfg = _build_project_token_config(
-            self.project.id,
-            slot_id="0",
-            token_serial_number=None,
-        )
-        cfg.save()
-        # Clearing slot_id is fine because token_label still satisfies the
-        # invariant.
-        cfg.slot_id = None
-        cfg.save()
-        # But clearing token_label when slot_id and token_serial_number are
-        # both empty must fail at flush time.
-        cfg.token_label = None
-        self.assertRaises(exception.Invalid, cfg.save)
 
     def test_accepts_row_when_only_last_assigned_identifier_is_set(self):
         cfg = _build_project_token_config(

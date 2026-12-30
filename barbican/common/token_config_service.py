@@ -14,14 +14,19 @@
 #    under the License.
 
 """
-Service layer for project token config onboarding.
+Service layer for project token config onboarding and updates.
 
-Workflow:
+`create_token_config` (POST workflow):
+  * Reject (endpoint port, slot_id) tuples already owned by another project
   * Decrypt a CU PIN secret via plugin resources
   * Run per-vendor argument validation (no live HSM probe)
   * Encrypt the PIN envelope with the TPM HSM config key
   * Insert the ProjectTokenConfig row
   * Flip the project's preferred secret store
+
+`patch_token_config` (PATCH workflow):
+ * same validation and conflict checks, applied to the merged post-patch view
+ * flips the preferred secret store only when `vendor_type` changes
 """
 
 import uuid
@@ -83,6 +88,16 @@ class AlreadyExists(TokenConfigError):
     """A ProjectTokenConfig already exists for this project."""
 
 
+class EndpointSlotConflict(TokenConfigError):
+    """Another project already owns the same (endpoint port, slot_id).
+
+    A backend partition/container on the HSM (Utimaco: container,
+    Thales: partition) is identified by the (port, slot_id) pair.
+    Two projects reusing the same pair would share the same backend
+    slot, which is never intended.
+    """
+
+
 class TokenConfigNotFound(TokenConfigError):
     """No ProjectTokenConfig exists for this project."""
 
@@ -95,8 +110,8 @@ class EndpointMapMisconfigured(TokenConfigError):
     """The HSM endpoint map config is unreadable or malformed."""
 
 
-class _VendorArgs(object):
-    """Attribute that matches what vendor validators expect."""
+class VendorArgs(object):
+    """Attributes passed to vendor `validate_args` / `build_metadata`."""
 
     def __init__(self, fields):
         self.vendor_type = fields["vendor_type"]
@@ -105,7 +120,7 @@ class _VendorArgs(object):
         self.slot_id = fields.get("slot_id")
         self.token_label = fields.get("token_label")
         self.token_serial_number = fields.get("token_serial_number")
-        self.cluster_mode = fields.get("cluster_mode", "loadbalance")
+        self.cluster_mode = fields["cluster_mode"]
 
 
 def _require_supported_vendor(vendor_type):
@@ -209,12 +224,10 @@ def _build_token_config_row(fields, endpoints, envelope, project_id,
     obj.mkek_label = fields["mkek_label"]
     obj.hmac_label = fields["hmac_label"]
     obj.endpoints = endpoints
-    obj.cluster_mode = fields.get("cluster_mode", "loadbalance")
+    obj.cluster_mode = fields["cluster_mode"]
     obj.token_serial_number = fields.get("token_serial_number")
     obj.token_label = fields.get("token_label")
-    obj.slot_id = (
-        str(fields["slot_id"]) if fields.get("slot_id") is not None else None
-    )
+    obj.slot_id = fields.get("slot_id")
     obj.credentials = envelope
     obj.status = models.States.ACTIVE
     obj.deleted = False
@@ -235,6 +248,36 @@ def _assert_no_existing_token_config(project_id):
         )
 
 
+def _endpoint_ports(endpoints):
+    """Return the set of ports used by `endpoints`."""
+    return {ep["port"] for ep in endpoints}
+
+
+def _assert_no_endpoint_slot_conflict(endpoints, slot_id, project_id=None):
+    """Raise if another project already uses any (port, slot_id) pair.
+
+    A backend partition/container is identified by `(port, slot_id)`.
+    Projects may share a port (same HSM endpoint) as long as the slot
+    differs. `project_id`, when supplied, is excluded from the check so
+    a project's own existing row never blocks an update.
+    """
+    incoming_ports = _endpoint_ports(endpoints)
+
+    tc_repo = repositories.get_project_token_config_repository()
+    for row in tc_repo.get_active_by_slot(slot_id, for_update=True):
+        if project_id is not None and row.project_id == project_id:
+            continue
+        existing_ports = _endpoint_ports(row.endpoints or [])
+        clashes = incoming_ports & existing_ports
+        if clashes:
+            raise EndpointSlotConflict(
+                "endpoint port(s) {ports} with slot_id={slot!r} are "
+                "already in use".format(
+                    ports=sorted(clashes), slot=slot_id,
+                )
+            )
+
+
 def _resolve_endpoints(vendor_type, raw_endpoints):
     try:
         return hsm_endpoint_map.resolve(vendor_type, raw_endpoints)
@@ -251,6 +294,9 @@ def create_token_config(project, data, external_project_id):
     endpoints = _resolve_endpoints(
         data["vendor_type"], data["endpoints"],
     )
+    _assert_no_endpoint_slot_conflict(
+        endpoints, data.get("slot_id"), project_id=project.id,
+    )
     target_store = _resolve_target_store(data["vendor_type"])
     _, pin_plaintext = _resolve_pin_by_id(data["pin_secret_ref"], project)
 
@@ -261,7 +307,7 @@ def create_token_config(project, data, external_project_id):
         data.get("slot_id"), len(endpoints),
     )
 
-    vendor_args = _VendorArgs(data)
+    vendor_args = VendorArgs(data)
     validator = _run_vendor_validation(vendor_args)
     envelope = _encrypt_pin_envelope(pin_plaintext)
 
@@ -303,6 +349,11 @@ def get_token_config(project, external_project_id):
             f"no token config exists for project {external_project_id}"
         )
     store = get_preferred_store(project.id)
+    if store is None:
+        LOG.warning(
+            "token config %s for project %s has no preferred secret store",
+            tc.id, external_project_id,
+        )
     return tc, store
 
 
@@ -320,24 +371,34 @@ def patch_token_config(project, data, external_project_id):
         external_project_id, tc.id, sorted(data.keys()),
     )
 
-    merged = _merge_tc_fields(tc, data)
     vendor_changed = "vendor_type" in data and (
         data["vendor_type"] != tc.vendor_type
     )
-
-    # Re-validate vendor args against the merged view whenever any
-    # vendor-shaped field changed.
-    if _VENDOR_FIELDS & data.keys():
-        validator = _run_vendor_validation(_VendorArgs(merged))
-    else:
-        validator = vendor_pkg.VALIDATORS[tc.vendor_type]
 
     # Re-resolve endpoints when either the list or the vendor changed —
     # the endpoint map is keyed by vendor.
     new_endpoints = None
     if "endpoints" in data or vendor_changed:
         new_endpoints = _resolve_endpoints(
-            merged["vendor_type"], merged["endpoints"],
+            data.get("vendor_type", tc.vendor_type),
+            data.get("endpoints", tc.endpoints),
+        )
+
+    # Build a post-patch view of the vendor-shaped args for validation and
+    # conflict checks, without mutating `tc` yet.
+    post_args = _vendor_args_from_row(tc, overrides=data)
+    effective_endpoints = (
+        new_endpoints if new_endpoints is not None else tc.endpoints
+    )
+
+    if _VENDOR_FIELDS & data.keys():
+        validator = _run_vendor_validation(post_args)
+    else:
+        validator = vendor_pkg.VALIDATORS[tc.vendor_type]
+
+    if "endpoints" in data or "slot_id" in data or vendor_changed:
+        _assert_no_endpoint_slot_conflict(
+            effective_endpoints, post_args.slot_id, project_id=project.id,
         )
 
     # PIN rotation when caller sent a new secret ref.
@@ -354,19 +415,21 @@ def patch_token_config(project, data, external_project_id):
     else:
         target_store = get_preferred_store(project.id)
         if target_store is None:
+            LOG.error(
+                "token config %s for project %s has no preferred secret store",
+                tc.id, external_project_id,
+            )
             raise TargetStoreUnavailable(
-                f"token config {tc.id} has no preferred secret store"
+                "no preferred secret store for this project"
             )
 
-    rebuild_metadata = (
-        bool(_VENDOR_FIELDS & data.keys()) or new_endpoints is not None
-    )
-
     try:
-        _apply_fields_to_row(
-            tc, data, new_endpoints, new_envelope, validator,
-            rebuild_metadata,
-        )
+        _apply_fields_to_row(tc, data, new_endpoints, new_envelope)
+
+        if _VENDOR_FIELDS & data.keys() or new_endpoints is not None:
+            metadata = validator.build_metadata(post_args, tc.endpoints)
+            if metadata:
+                tc.vendor_metadata = metadata
 
         if vendor_changed:
             pss_repo = repositories.get_project_secret_store_repository()
@@ -386,24 +449,23 @@ def patch_token_config(project, data, external_project_id):
     return tc, target_store
 
 
-def _merge_tc_fields(tc, data):
-    """Return a field dict representing `tc` overlaid with `data`."""
-    merged = {
+def _vendor_args_from_row(tc, overrides=None):
+    """Build a `VendorArgs` from `tc`, optionally overlaid with `overrides`."""
+    fields = {
         "vendor_type": tc.vendor_type,
         "mkek_label": tc.mkek_label,
         "hmac_label": tc.hmac_label,
-        "slot_id": int(tc.slot_id) if tc.slot_id is not None else None,
+        "slot_id": tc.slot_id,
         "token_label": tc.token_label,
         "token_serial_number": tc.token_serial_number,
         "cluster_mode": tc.cluster_mode,
-        "endpoints": tc.endpoints,
     }
-    merged.update(data)
-    return merged
+    if overrides:
+        fields.update({k: v for k, v in overrides.items() if k in fields})
+    return VendorArgs(fields)
 
 
-def _apply_fields_to_row(tc, data, new_endpoints, new_envelope, validator,
-                         rebuild_metadata):
+def _apply_fields_to_row(tc, data, new_endpoints, new_envelope):
     """Mutate `tc` in place with the patched fields."""
     if "vendor_type" in data:
         tc.vendor_type = data["vendor_type"]
@@ -412,9 +474,7 @@ def _apply_fields_to_row(tc, data, new_endpoints, new_envelope, validator,
     if "hmac_label" in data:
         tc.hmac_label = data["hmac_label"]
     if "slot_id" in data:
-        tc.slot_id = (
-            str(data["slot_id"]) if data["slot_id"] is not None else None
-        )
+        tc.slot_id = data["slot_id"]
     if "token_label" in data:
         tc.token_label = data["token_label"]
     if "token_serial_number" in data:
@@ -425,12 +485,5 @@ def _apply_fields_to_row(tc, data, new_endpoints, new_envelope, validator,
         tc.endpoints = new_endpoints
     if new_envelope is not None:
         tc.credentials = new_envelope
-
-    if rebuild_metadata:
-        metadata = validator.build_metadata(
-            _VendorArgs(_merge_tc_fields(tc, {})), tc.endpoints,
-        )
-        if metadata:
-            tc.vendor_metadata = metadata
 
     tc.updated_at = timeutils.utcnow()

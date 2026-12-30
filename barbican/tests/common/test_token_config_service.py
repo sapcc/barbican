@@ -77,7 +77,7 @@ class WhenPatchingTokenConfig(utils.BaseTestCase):
             vendor_type="utimaco",
             mkek_label="m",
             hmac_label="h",
-            slot_id="0",
+            slot_id=0,
             token_label=None,
             token_serial_number=None,
             cluster_mode="loadbalance",
@@ -91,6 +91,7 @@ class WhenPatchingTokenConfig(utils.BaseTestCase):
 
         self.tc_repo = mock.Mock()
         self.tc_repo.get_by_project_id.return_value = self.tc
+        self.tc_repo.get_active_by_slot.return_value = []
         self.pss_repo = mock.Mock()
 
         self.validator = mock.Mock(
@@ -227,6 +228,87 @@ class WhenPatchingTokenConfig(utils.BaseTestCase):
             )
 
 
+class WhenAssertingEndpointSlotConflict(utils.BaseTestCase):
+
+    def _row(self, project_id, endpoints, slot_id=None, deleted=False):
+        row = mock.Mock(
+            project_id=project_id,
+            endpoints=endpoints,
+            slot_id=slot_id,
+            deleted=deleted,
+        )
+        return row
+
+    def _patch_repo(self, rows):
+        repo = mock.Mock()
+        repo.get_active_by_slot.side_effect = (
+            lambda slot_id, for_update=False: [
+                r for r in rows if r.slot_id == slot_id
+            ]
+        )
+        return mock.patch(
+            "barbican.common.token_config_service.repositories"
+            ".get_project_token_config_repository",
+            return_value=repo,
+        )
+
+    def test_no_rows_passes(self):
+        with self._patch_repo([]):
+            svc._assert_no_endpoint_slot_conflict(
+                [{"host": "h", "port": 3001, "order": 0}], 1,
+            )
+
+    def test_same_port_different_slot_passes(self):
+        other = self._row(
+            "other", [{"host": "h", "port": 3001, "order": 0}], slot_id=2,
+        )
+        with self._patch_repo([other]):
+            svc._assert_no_endpoint_slot_conflict(
+                [{"host": "h", "port": 3001, "order": 0}], 1,
+            )
+
+    def test_same_port_same_slot_conflicts(self):
+        other = self._row(
+            "other", [{"host": "h", "port": 3001, "order": 0}], slot_id=1,
+        )
+        with self._patch_repo([other]):
+            self.assertRaises(
+                svc.EndpointSlotConflict,
+                svc._assert_no_endpoint_slot_conflict,
+                [{"host": "h", "port": 3001, "order": 0}], 1,
+            )
+
+    def test_different_port_same_slot_passes(self):
+        other = self._row(
+            "other", [{"host": "h", "port": 4000, "order": 0}], slot_id=1,
+        )
+        with self._patch_repo([other]):
+            svc._assert_no_endpoint_slot_conflict(
+                [{"host": "h", "port": 3001, "order": 0}], 1,
+            )
+
+    def test_null_slot_treated_consistently(self):
+        other = self._row(
+            "other", [{"host": "h", "port": 3001, "order": 0}], slot_id=None,
+        )
+        with self._patch_repo([other]):
+            self.assertRaises(
+                svc.EndpointSlotConflict,
+                svc._assert_no_endpoint_slot_conflict,
+                [{"host": "h", "port": 3001, "order": 0}], None,
+            )
+
+    def test_own_project_row_ignored(self):
+        own = self._row(
+            "self", [{"host": "h", "port": 3001, "order": 0}], slot_id=1,
+        )
+        with self._patch_repo([own]):
+            svc._assert_no_endpoint_slot_conflict(
+                [{"host": "h", "port": 3001, "order": 0}], 1,
+                project_id="self",
+            )
+
+
 class WhenResolvingTargetStore(utils.BaseTestCase):
 
     def test_wraps_resolver_error(self):
@@ -296,8 +378,9 @@ class WhenRunningVendorValidation(utils.BaseTestCase):
     def test_unknown_vendor(self):
         self.assertRaises(
             svc.UnsupportedVendor, svc._run_vendor_validation,
-            svc._VendorArgs({"vendor_type": "bogus", "mkek_label": "m",
-                             "hmac_label": "h", "slot_id": 0}),
+            svc.VendorArgs({"vendor_type": "bogus", "mkek_label": "m",
+                            "hmac_label": "h", "slot_id": 0,
+                            "cluster_mode": "loadbalance"}),
         )
 
     def test_validator_exception_wrapped(self):
@@ -308,8 +391,9 @@ class WhenRunningVendorValidation(utils.BaseTestCase):
         ):
             self.assertRaises(
                 svc.BadVendorArgs, svc._run_vendor_validation,
-                svc._VendorArgs({"vendor_type": "utimaco", "mkek_label": "m",
-                                 "hmac_label": "h", "slot_id": 0}),
+                svc.VendorArgs({"vendor_type": "utimaco", "mkek_label": "m",
+                                "hmac_label": "h", "slot_id": 0,
+                                "cluster_mode": "loadbalance"}),
             )
 
 
@@ -350,12 +434,14 @@ class WhenCreatingTokenConfig(utils.BaseTestCase):
             "slot_id": 0,
             "pin_secret_ref": "pin-id",
             "endpoints": [{"availability_zone": "az", "port": 4009}],
+            "cluster_mode": "loadbalance",
         }
         self.target_store = mock.Mock(id="store-id", name="s")
         self.pin_secret = mock.Mock(id="pin-id")
 
         self.tc_repo = mock.Mock()
         self.tc_repo.get_by_project_id.return_value = None
+        self.tc_repo.get_active_by_slot.return_value = []
         self.tc_repo.create_from.side_effect = lambda o: o
 
         self.pss_repo = mock.Mock()

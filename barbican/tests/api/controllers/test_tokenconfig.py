@@ -71,7 +71,7 @@ class WhenSerializing(utils.BaseTestCase):
     def test_slot_id_serialized_as_int(self):
         project = mock.Mock(external_id="ext-proj")
         store = mock.Mock(id="store-id")
-        body = tokenconfig._serialize(_tc(slot_id="0"), project, store)
+        body = tokenconfig._serialize(_tc(slot_id=0), project, store)
         self.assertEqual(0, body["slot_id"])
 
     def test_slot_id_none_preserved(self):
@@ -96,6 +96,9 @@ class WhenAbortingServiceError(utils.BaseTestCase):
 
     def test_already_exists_409(self):
         self._assert_abort(409, svc.AlreadyExists("x"))
+
+    def test_slot_in_use_409(self):
+        self._assert_abort(409, svc.EndpointSlotConflict("slot 0 in use"))
 
     def test_token_config_not_found_404(self):
         self._assert_abort(404, svc.TokenConfigNotFound("x"))
